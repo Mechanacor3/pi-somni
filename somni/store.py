@@ -156,6 +156,50 @@ LOG_STATE = {
 }
 
 
+LINE_GUTTER = re.compile(r"(?m)^[ \t]*\d+\t")  # the line numbers a read tool puts before each line
+QUOTE_MARKUP = set("*_`")
+QUOTE_CHARS = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
+MIN_LOCATED_QUOTE = 12
+
+
+def _quote_form(text, skip=()):
+    """Text without markdown emphasis, line-number gutters and runs of whitespace, with each kept character's
+    position in the original."""
+    skipped = set()
+    for match in skip:
+        skipped.update(range(*match.span()))
+    out, where, space = [], [], False
+    for i, ch in enumerate(text.translate(QUOTE_CHARS)):
+        if i in skipped or ch in QUOTE_MARKUP:
+            continue
+        if ch.isspace():
+            space = bool(out)
+            continue
+        if space:
+            out.append(" ")
+            where.append(i)
+            space = False
+        out.append(ch)
+        where.append(i)
+    return "".join(out), where
+
+
+def _locate_quote(text, quote):
+    """The exact span of ``text`` that ``quote`` reproduces once tool formatting is set aside: line numbers from a
+    read tool, markdown emphasis, line wraps, curly quotes. A dream quotes a document the way a person would; the
+    claim keeps the record's own characters, so every later check (and a forgotten record's stub) matches exactly."""
+    body, where = _quote_form(text, LINE_GUTTER.finditer(text))
+    wanted, _ = _quote_form(quote, LINE_GUTTER.finditer(quote))
+    wanted = wanted.strip()
+    if len(wanted) < MIN_LOCATED_QUOTE:
+        return None
+    start = body.find(wanted)
+    if start < 0 or body.find(wanted, start + 1) >= 0:
+        return None
+    span = text[where[start]:where[start + len(wanted) - 1] + 1]
+    return span if span in text else None
+
+
 class SomniError(ValueError):
     pass
 
@@ -1096,6 +1140,8 @@ class SomniMemory:
                 horizon = getattr(records, "horizon", None)
                 raise MemoryError(f"evidence reference {ref!r} is after this pass's snapshot ({horizon})"
                                   if horizon and ref > horizon else f"evidence reference {ref!r} is not in the transcript")
+            if quote is not None and isinstance(quote, str) and quote and quote not in records[ref]["text"]:
+                quote = _locate_quote(records[ref]["text"], quote) or quote
             if quote is not None and (not isinstance(quote, str) or not quote or quote not in records[ref]["text"]):
                 raise MemoryError(f"evidence quote for {ref} must occur exactly in that record")
             if ref in seen:  # a record cited twice (two quotes from it): its first citation stands
@@ -1916,7 +1962,7 @@ class SomniMemory:
         return claim_id
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
-              snapshot=None, usage=None, lenient_images=False, backlog=False):
+              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -1973,6 +2019,10 @@ class SomniMemory:
             if not prepared and operations:
                 listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
                 raise MemoryError(f"nothing committed: all {len(operations)} operation(s) were rejected. {listed[:1500]}")
+            if check and rejected:  # attempts remain: let the dream fix the rejected operations instead of losing them
+                listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
+                raise MemoryError(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
+                                  f"Fix them and resubmit the whole pass. {listed[:1500]}")
             # Sleep prunes: a night pass forgets old raw detail. It lists each stub's hash, then the stubs are written.
             night = snapshot is None and (actions or {}).get("author", "dream") == "dream"
             forget = self._plan_forgetting(prepared) if night else {}
@@ -3497,6 +3547,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                 raise MemoryError("through must be a transcript count")
             live = through
         dream, layered = _dream_layered(memory, personal if daydream is None else None, parsed, partial=True,
+                                        check=args.get("check") is True,
                                         allow_empty=True, viewed_images=viewed, actions=options,
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
@@ -3894,6 +3945,9 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
     if personal is None or not isinstance(operations, list):
         if isinstance(operations, list) and any(isinstance(op, dict) and op.get("scope") == "personal" for op in operations):
             raise MemoryError("personal memory is off in this session; leave out \"scope\": \"personal\"")
+        if isinstance(operations, list):  # "scope": "project" is where every operation goes anyway
+            parsed = {**parsed, "operations": [{k: v for k, v in op.items() if not (k == "scope" and v == "project")}
+                                               if isinstance(op, dict) else op for op in operations]}
         return memory.dream(parsed, **options), None
     project_ops, personal_ops = [], []  # (original index, operation)
     for index, op in enumerate(operations):

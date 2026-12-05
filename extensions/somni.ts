@@ -1208,6 +1208,9 @@ ${candidateGuide(candidates)}`;
 			try {
 				const out = await backend.request<DreamResult>("dream", {
 					proposal_json: params.proposal_json,
+					// While attempts remain, a pass with a rejected operation commits nothing and comes back with every
+					// reason, so the dream can fix it. The last attempt commits what is valid.
+					...(run.submissions < DREAM_MAX_SUBMISSIONS ? { check: true } : {}),
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),

@@ -3,8 +3,11 @@
 ## Dreams
 
 Run `/somni-dream [focus]` to consolidate recent transcript into claims. Somni closes the recording session, asks the
-model for one pass, and reopens recording when the pass settles. Invalid operations (for example, a quote that does
-not match) are rejected one by one and listed in the pass record. A pass adds, corrects, updates, retracts, merges or
+model for one pass, and reopens recording when the pass settles. While the dream has attempts left, a pass with an
+invalid operation (for example, a quote that does not match) commits nothing and comes back with every reason, so the
+dream can fix it and resubmit the whole pass. The last attempt commits what is valid and lists the rejected operations
+in the pass record. A quote of formatted tool output (a file read's line numbers, markdown emphasis, wrapped lines,
+curly quotes) still matches when it appears once in its record, and is kept as the record spells it. A pass adds, corrects, updates, retracts, merges or
 promotes claims, and is bound to the transcript head it reviewed. A correction says a claim was wrong; an update says
 the world changed since it was true, and keeps it as history (see [Memory over time](memory-over-time.md)). Claim
 history is never deleted: corrections, updates and retractions keep their lineage. After a night dream, transcript

@@ -153,7 +153,7 @@ What Somni adds:
 - **Checked evidence.** Every claim must cite transcript records, and `verified` claims must quote
   them exactly or cite a stored image, which the store checks. History is hash-chained and append-only.
 - **Hard size bounds** on every layer.
-- **Partial dream passes** that log their rejected operations.
+- **Dream passes that resubmit** after a rejected operation, and log what the last attempt still rejects.
 - **Deterministic recall.**
 
 These are our design choices, not claims about Anthropic's system. Nothing here is Anthropic
