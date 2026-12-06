@@ -47,6 +47,13 @@ class TraceTest(unittest.TestCase):
         self.assertIn(claim, self.ids(T.affected(self.m, [tool])))
         self.assertEqual(self.ids(T.affected(self.m, [tool], "cited")), set())
 
+    def test_the_text_output_dates_each_record(self):
+        os.environ["SOMNI_NOW"] = "2026-03-02T10:00:00Z"
+        self.addCleanup(os.environ.pop, "SOMNI_NOW", None)
+        ref, = self.say("USER: the limit is 200")
+        claim, = self.dream(add("The limit is 200.", ref))
+        self.assertIn(f"- {ref} [2026-03-02, root] USER: the limit is 200", T.render(claim, T.sources(self.m, claim), "sources"))
+
     def test_replaced_merged_and_documented_memories_are_reached(self):
         a, b, c = self.say("USER: Ana owns billing", "USER: Ana sits in Oslo", "USER: billing moved to Bo")
         one, two = self.dream(add("Ana owns billing.", a), add("Ana sits in Oslo.", b))

@@ -247,7 +247,8 @@ def render(node, rows, direction, *, chars=160):
         for r in group:
             text = " ".join(r["text"].split())
             text = text if len(text) <= chars else text[:chars].rstrip() + " …"
-            notes = [r[k] for k in ("state", "status") if k in r] + (["root"] if r.get("root") else [])
+            notes = [r["at"][:10]] if r.get("at") else []  # which of two sources is newer often settles it
+            notes += [r[k] for k in ("state", "status") if k in r] + (["root"] if r.get("root") else [])
             notes += [f"rests {r['rests']}"] if r.get("rests") else []
             route = " > ".join(s["id"] for s in r["path"]) + f" ({r['path'][-1].get('why', '')})"
             lines.append(f"- {r['id']} [{', '.join(notes) or r['kind']}] {text}\n    {route}")
