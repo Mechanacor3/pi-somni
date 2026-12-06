@@ -7,9 +7,11 @@ Edges come in three widths, and a trace follows every edge up to the width asked
 
   cited     what the store says a memory rests on: a claim's evidence, the claims it merged, the claims a page cites,
             the records a word's tests or a journal entry cite
-  likely    and what it was probably built on without citing it: the claim it replaced, the prompt and tool results of the turn an
-            agent's reply answers, the memories and records that reply was shown (recorded with trace.shown)
-  possible  and whatever was in view: every record the pass that wrote a claim reviewed, the session's earlier replies
+  likely    and what it was probably built on without citing it: the claim it replaced; the prompt and tool results of
+            the turn an agent's reply answers; the memories that reply was shown (with recording.shown); and an older
+            memory or record that holds a name or number of a claim's which nothing the claim cites holds
+  possible  and whatever was in view: every record the pass that wrote a claim reviewed, the session's earlier replies,
+            and the memories the dreamer was shown (with recording.shown; without it, every older memory)
 
 A narrow trace misses influence nobody cited; a wide one names memories that only stood nearby. Each result carries the
 narrowest width that reaches it and one short path, so a reader can judge it.
@@ -20,6 +22,17 @@ from collections import deque
 WIDTHS = ("cited", "likely", "possible")
 REF = re.compile(r"\bt\d{6}\b")
 NODE = re.compile(r"t\d{6}|(?:p:)?n\d{6}|page:[a-z0-9][a-z0-9/-]*|journal:\d{4}-\d{2}-\d{2}|word:[a-z][a-z0-9_]*")
+
+
+WORD = re.compile(r"[^\W_]{3,}")
+RARE_SHARE, RARE_COUNT = 0.08, 5  # a borrowed detail is in at most this share of the store's texts, or this many
+SENTENCE = re.compile(r"(?:^|[.!?:;|\n\"“(]|->)\s*$")
+
+
+def _details(text):
+    """The names and numbers in a text: words with a digit, and capitalised words that don't merely start a sentence."""
+    return {m[0].casefold() for m in WORD.finditer(text) if any(c.isdigit() for c in m[0])
+            or (m[0][0].isupper() and not SENTENCE.search(text[max(0, m.start() - 8):m.start()]))}
 
 
 class TraceError(ValueError):
@@ -39,6 +52,7 @@ class Graph:
         self.parents, self.children = {}, {}
         self._records()
         self._claims()
+        self._borrowed()
         self._documents()
 
     def _edge(self, node, parent, width, why):
@@ -78,12 +92,49 @@ class Graph:
                 self._edge(cid, parent, "likely", "linked")
             if claim.get("replaces"):
                 self._edge(cid, claim["replaces"], "likely", "updated" if claim.get("change") == "changed" else "corrected")
-        reviewed = 0
+        reviewed, older, self.pass_of = 0, [], {}
         for dream in self.memory.dreams:
-            for cid in dream.get("added_ids", ()):
-                for record in self.memory.transcript[reviewed:dream["transcript_count"]]:
+            added, count = dream.get("added_ids", ()), dream["transcript_count"]
+            said = next((r["id"] for r in reversed(self.memory.transcript[:count]) if r.get("shown") or r.get("after")), None)
+            for cid in added:
+                self.pass_of[cid] = dream
+                for record in self.memory.transcript[reviewed:count]:
                     self._edge(cid, record["id"], "possible", "reviewed in the same pass")
-            reviewed = max(reviewed, dream["transcript_count"])
+                for seen in dream["shown"] if "shown" in dream else (c for c in self.memory.claims if c < added[0]):
+                    self._edge(cid, seen, "possible", "in the dreamer's view" if "shown" in dream else "an older memory")
+                if said and dream.get("live"):  # a forked daydream holds its session's conversation
+                    self._edge(cid, said, "possible", "the session it dreamed about")
+            reviewed = max(reviewed, count)
+
+    def _borrowed(self):
+        """A dream that joins a new message to an older memory often cites only the message. The join shows in the text: a
+        name or number, rare in the store, that nothing cited holds and an older memory or record does."""
+        memory = self.memory
+        texts = {**{r["id"]: r["text"] for r in memory.transcript}, **{c["id"]: c["text"] for c in memory.claims.values()}}
+        words = {node: {w.casefold() for w in WORD.findall(text)} for node, text in texts.items()}
+        holders = {}
+        for node, held in words.items():
+            for word in held:
+                holders.setdefault(word, []).append(node)
+        for claim in memory.claims.values():
+            cid = claim["id"]
+            known = [p for p, (width, _) in self.parents[cid].items() if width != "possible" and p in words]
+            known += [q for p in known if p[0] == "t" for q, (width, _) in self.parents[p].items()
+                      if width != "possible" and q in words]
+            unexplained = _details(claim["text"]).difference(*(words[p] for p in known))
+            dream = self.pass_of.get(cid)
+            bound = dream["transcript_count"] if dream else max((int(i["ref"][1:]) for i in claim["evidence"]), default=0)
+            first = dream["added_ids"][0] if dream else cid
+            shared = {}
+            for word in unexplained:
+                if len(holders[word]) > max(RARE_COUNT, RARE_SHARE * len(words)):
+                    continue
+                for node in holders[word]:
+                    if node < first if node[0] == "n" else (
+                            int(node[1:]) <= bound and memory._records_by_id[node]["source"] != "agent_output"):
+                        shared.setdefault(node, []).append(word)
+            for node, held in shared.items():
+                self._edge(cid, node, "likely", "holds " + ", ".join(sorted(held)[:4]) + ", which nothing cited does")
 
     def _documents(self):
         for slug, page in self.memory.pages.items():

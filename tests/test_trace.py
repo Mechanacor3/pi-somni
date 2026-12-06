@@ -106,6 +106,34 @@ class TraceTest(unittest.TestCase):
         self.ask(shown, "search", query="900", limit=3)
         self.assertEqual(shown.ids, {claim, ref})
 
+    def test_a_join_that_cites_only_the_new_message_still_leads_to_the_old_memory(self):
+        old, *_ = self.say("USER: I travel on a Velorian passport", *[f"USER: question {w}" for w in
+                           ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")])
+        first, other = self.dream(add("The user travels on a Velorian passport.", old), add("The user asks many questions.", "t000002"))
+        trip, = self.say("USER: booked Lisvane for October")
+        join, plain = self.dream(add("For the Lisvane trip in October the user's Velorian passport needs a visa.", trip),
+                                 add("The user booked Lisvane for October.", trip))
+        by = {r["id"]: r for r in T.affected(self.m, [old])}
+        self.assertEqual((by[join]["width"], by[join]["rests"]), ("likely", "none"))
+        self.assertIn("velorian, which nothing cited does", by[join]["path"][-1]["why"])
+        self.assertNotIn(plain, by)  # nothing in it is unexplained
+        self.assertNotIn(other, {r["id"] for r in T.sources(self.m, join)})
+
+    def test_a_pass_records_the_memories_in_the_dreamers_view(self):
+        ref, = self.say("USER: alpha")
+        seen, unseen = self.dream(add("Alpha.", ref), add("Beta.", ref))
+        new, = self.say("USER: gamma")
+        shown = _Shown()
+        self.ask(shown, "recall", query="alpha", limit=1)
+        proposal = json.dumps({"schema": 1, "operations": [add("Gamma.", new)]})
+        made, = self.ask(shown, "dream", proposal_json=proposal, live=True)["added_ids"]
+        self.assertEqual(SomniMemory(self.ws, "s").load().dreams[-1]["shown"], [seen])
+        self.assertIn(made, self.ids(T.affected(self.m, [seen], "possible")))
+        self.assertNotIn(made, self.ids(T.affected(self.m, [unseen], "possible")))
+        # A pass that didn't record its view could have seen any older memory.
+        later, = self.dream(add("Delta.", new))
+        self.assertIn(later, self.ids(T.affected(self.m, [unseen], "possible")))
+
     def test_bad_input(self):
         ref, = self.say("USER: x")
         for ids, width, message in (([], "likely", "at least one"), (["nope"], "likely", "not an ID"),

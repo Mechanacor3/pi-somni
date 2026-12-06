@@ -206,21 +206,25 @@ SHOWN_IN_INDEX = re.compile(r"^- (?:((?:p:)?n\d{6}) |page `([^`]+)`)", re.M)
 
 
 class _Shown:
-    """What a session has put in front of its agent since the agent last spoke: the index's claims and pages, recall
-    and search results. Each reply is recorded with it, so a trace can follow a memory into what the agent said."""
+    """What a session has put in front of its agent: the index's claims and pages, recall and search results, the claims
+    a dream is given. Each reply is recorded with what came since the last one (``ids``), and each dream pass with every
+    memory the session has shown (``ever``), so a trace can follow a memory into what the agent said and dreamed."""
 
     def __init__(self):
-        self.ids, self.last = set(), None
+        self.ids, self.ever, self.last = set(), set(), None
 
     def see(self, method, result):
         if isinstance(result, str) and method in ("record", "inject"):
-            for claim, page in SHOWN_IN_INDEX.findall(result):
-                self.ids.add(claim or f"page:{page}")
-        elif isinstance(result, list) and method in ("recall", "search", "claims"):
-            for hit in result:
-                name = hit.get("id") or (f"page:{hit['slug']}" if hit.get("slug") else None)
-                if isinstance(name, str) and SHOWN_ID.fullmatch(name):
-                    self.ids.add(name)
+            names = [claim or f"page:{page}" for claim, page in SHOWN_IN_INDEX.findall(result)]
+        elif isinstance(result, dict) and method == "recent":
+            names = [claim["id"] for claim in result.get("claims", ())]
+        elif isinstance(result, list) and method in ("recall", "search", "claims", "day_lessons"):
+            names = [hit.get("id") or (f"page:{hit['slug']}" if hit.get("slug") else None) for hit in result]
+        else:
+            return
+        names = {name for name in names if isinstance(name, str) and SHOWN_ID.fullmatch(name)}
+        self.ids |= names
+        self.ever |= {name for name in names if not name.startswith("t")}
 
     def said(self, ref):
         self.ids, self.last = set(), ref
@@ -1998,7 +2002,7 @@ class SomniMemory:
         return claim_id
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
-              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False):
+              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2065,7 +2069,7 @@ class SomniMemory:
             night = snapshot is None and (actions or {}).get("author", "dream") == "dream"
             forget = self._plan_forgetting(prepared) if night else {}
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
-                               author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage,
+                               author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
                                backlog=backlog,
                                downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             self._load_locked(force=True)
@@ -2310,7 +2314,7 @@ class SomniMemory:
             raise MemoryError("unknown dream operation")
         return next_claim
 
-    def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None,
+    def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
                       downgrades=(), forgot=None, backlog=False, merge=None):
         """Commit one pass. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
@@ -2367,6 +2371,8 @@ class SomniMemory:
             dream["forgot"] = forgot  # {seq: sha256 of the stub} for the records this night forgets
         if usage:
             dream["usage"] = usage  # what the dreaming model reported spending, up to this submission
+        if shown is not None:
+            dream["shown"] = sorted(shown)  # the memories the dreamer had in view (see trace.py)
         if wiki_events:
             dream["page_operations"] = len(wiki_events)
             dream["operation_count"] += page_ops
@@ -3593,6 +3599,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         allow_empty=True, viewed_images=viewed, actions=options,
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
+                                        **({"shown": shown.ever} if shown else {}),
                                         **({"backlog": True} if through is not None else {}))
         memory.clear_dream_cache()
         summary = {**dream, **_dream_summary(dream)}
@@ -3825,6 +3832,7 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
             raise MemoryError("SOMNI_IMAGE_MAX_EDGE requires Pillow in SOMNI_PYTHON") from exc
         resize = (Image, image_max_edge)
     viewed = set()
+    shown = _Shown() if (record or daydream) and os.environ.get("SOMNI_TRACE_SHOWN") == "1" else None
     if daydream:
         # A daydream backend takes no lease: the live session keeps recording. It reads up to the head
         # it saw at start and may write only its dream pass, under the store lock, bound to that head.
@@ -3843,14 +3851,16 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
             try:
                 request = json.loads(line)
                 request_id = request["id"]
-                reply(request_id, result=_handle_request(memory, request["method"], request["args"], writable=True,
-                                                         context=context, image_bytes=image_bytes, resize=resize,
-                                                         viewed=viewed, actions=actions, daydream=head))
+                result = _handle_request(memory, request["method"], request["args"], writable=True, context=context,
+                                         image_bytes=image_bytes, resize=resize, viewed=viewed, actions=actions,
+                                         daydream=head, shown=shown)
+                if shown:
+                    shown.see(request["method"], result)
+                reply(request_id, result=result)
             except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
                 reply(request_id, error=str(exc))
         return
     personal = _open_personal(personal_path, scheduled_verification=True) if personal_path else None
-    shown = _Shown() if record and os.environ.get("SOMNI_TRACE_SHOWN") == "1" else None
     lease = _Lease(memory)
     slot = _SessionSlot(memory, session_label) if record else None
     try:
