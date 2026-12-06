@@ -128,7 +128,8 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
             continue
         seq += 1
         copy = {key: value for key, value in record.items()
-                if key not in ("schema", "seq", "id", "prev_sha256", "forgotten", "imported")}
+                if key not in ("schema", "seq", "id", "prev_sha256", "forgotten", "imported",
+                               "shown", "after")}  # IDs of the other store: here they would name other memories
         copy = {"schema": S.SCHEMA, "seq": seq, "id": f"t{seq:06d}", **copy, "prev_sha256": head,
                 "imported": {"from": ORIGIN, "fork": label, "ref": record["id"], "sha256": digest,
                              **({"forgotten": True} if "forgotten" in record else {})}}

@@ -156,6 +156,22 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertTrue({"somni_recall", "somni_search", "somni_note", "somni_dream", "lookup_fee"} <= tools)
         self.assertTrue(all("not-a-real-key" not in text_of(m.get("content")) for r in self.upstream.requests for m in r["messages"]))
 
+    def test_replies_record_the_memories_they_were_shown_only_when_asked(self):
+        from somni import trace
+        store = self.work / ".pi" / "somni"
+        self.pi.prompt("What is the fee to cancel economy fare 300?")
+        self.pi.prompt("Remember that for later.")
+        self.pi.prompt("Anything else I should know?")
+        self.assertFalse(any("shown" in r or "after" in r for r in SomniMemory(store, "pi").load().transcript))
+        self.pi.close()
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_TRACE_SHOWN": "1"})
+        self.pi.prompt("Anything else I should know?")
+        memory = SomniMemory(store, "pi").load()
+        reply = memory.transcript[-1]
+        self.assertEqual((reply["source"], reply.get("shown")), ("agent_output", ["n000001"]))
+        fee = memory.claims["n000001"]["evidence"][0]["ref"]
+        self.assertIn(reply["id"], [r["id"] for r in trace.affected(memory, [fee])])
+
     def test_prompt_ranked_index_in_recording_and_read_only_sessions(self):
         self.pi.close()
         store = self.work / "seeded-memory"

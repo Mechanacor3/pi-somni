@@ -77,6 +77,9 @@ SETTINGS = (
     Setting("recording.digest_tools", "SOMNI_DIGEST_TOOLS", "list", ["stream_read"],
             "Tools whose text output is recorded as a byte count and SHA-256 beside their arguments. "
             "An empty list disables this"),
+    Setting("recording.shown", "SOMNI_TRACE_SHOWN", "bool", False,
+            "Record with each reply which memories and records the agent had been shown, so `somni trace` can follow a "
+            "memory into what the agent said"),
     Setting("recording.image_bytes", "SOMNI_IMAGE_BYTES", "int", 262144,
             "Stored bytes per image. `0` disables image capture", 0, 2097152),
     Setting("recording.image_max_edge", "SOMNI_IMAGE_MAX_EDGE", "int", 0,

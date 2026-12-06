@@ -49,6 +49,7 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `index.bytes` | `SOMNI_INJECT_BYTES` | `4096` | Size of the memory index injected before each prompt (256–8192) |
 | `recording.tool_result_bytes` | `SOMNI_TOOL_RESULT_BYTES` | `4096` | Tool result text kept per record, in UTF-8 bytes (512–8000) |
 | `recording.digest_tools` | `SOMNI_DIGEST_TOOLS` | `stream_read` | Tools whose text output is recorded as a byte count and SHA-256 beside their arguments. An empty list disables this |
+| `recording.shown` | `SOMNI_TRACE_SHOWN` | off | Record with each reply which memories and records the agent had been shown, so `somni trace` can follow a memory into what the agent said |
 | `recording.image_bytes` | `SOMNI_IMAGE_BYTES` | `262144` | Stored bytes per image. `0` disables image capture (0–2097152) |
 | `recording.image_max_edge` | `SOMNI_IMAGE_MAX_EDGE` | `0` | Optional thumbnail edge in pixels. Needs Pillow in the backend's Python (0–4096) |
 | `dreams.records` | `SOMNI_DREAM_RECORDS` | `120` | Transcript records one `/somni-dream` pass reviews. With more waiting, a night works through them oldest first, one pass per part (1–120) |

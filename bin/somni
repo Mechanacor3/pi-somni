@@ -13,6 +13,8 @@
                                                 bring what a fork learned (a snapshot or a store) into this store
     somni embed [--personal | --store DIR] [--cwd DIR] [--no-prune]
                                                 build the search embeddings cache now; drop vectors nothing uses
+    somni trace ID [ID ...] [--affected] [--width cited|likely|possible] [--json] [--personal | --store DIR] [--cwd DIR]
+                                                what a memory rests on, or (--affected) everything built on a record
     somni config template                       print a commented config file with every setting
     somni config show [--cwd DIR]               print every setting's value and where it came from
     somni config table                          print the settings table in docs/settings.md
@@ -175,6 +177,43 @@ def embed_command(argv):
         return 2
 
 
+def trace_command(argv):
+    import argparse
+    import json
+    import os
+    from somni import store as S
+    from somni import trace as T
+    ap = argparse.ArgumentParser(prog="somni trace", description="Show what a memory rests on, or everything built on a "
+                                 "record or memory. Reads the store; changes nothing.")
+    ap.add_argument("ids", nargs="+", metavar="ID", help="t000123, n000123, page:slug, journal:2026-01-31 or word:name")
+    ap.add_argument("--affected", action="store_true", help="follow the IDs forward, to every memory they may have shaped")
+    ap.add_argument("--width", choices=T.WIDTHS, default="likely", help="cited: only what the store cites. likely (default): "
+                    "also the turn behind a reply, and replaced memories. possible: everything that was in view")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--cwd", default=os.getcwd(), help="the directory Pi starts in, which decides the store (default: here)")
+    ap.add_argument("--personal", action="store_true", help="the personal store (~/.somni)")
+    ap.add_argument("--store", help="the store directory (holding somni-v1/)")
+    ap.add_argument("--subject", help="the store's subject, when --store names a store with another subject")
+    args = ap.parse_args(argv)
+    workspace, subject = store_location(args)
+    try:
+        if not (workspace / S.STORE_DIR).is_dir():
+            raise S.MemoryError(f"no store at {workspace}")
+        memory = S.SomniMemory(workspace, subject).load()
+        if args.affected:
+            results = {", ".join(args.ids): T.affected(memory, args.ids, args.width)}
+        else:
+            results = {node: T.sources(memory, node, args.width) for node in args.ids}
+    except (S.MemoryError, T.TraceError, OSError) as exc:
+        print(f"somni: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(results, ensure_ascii=False, indent=2))
+    else:
+        print("\n".join(T.render(node, rows, "affected" if args.affected else "sources") for node, rows in results.items()), end="")
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -189,6 +228,8 @@ def main(argv):
         return snapshot_command(rest, command == "restore")
     if command == "merge":
         return merge_command(rest)
+    if command == "trace":
+        return trace_command(rest)
     if command == "embed":
         return embed_command(rest)
     if command == "config":

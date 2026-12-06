@@ -201,6 +201,31 @@ def _locate_quote(text, quote):
     return span if span in text else None
 
 
+SHOWN_ID = re.compile(r"t\d{6}|(?:p:)?n\d{6}|page:[a-z0-9][a-z0-9/-]*")
+SHOWN_IN_INDEX = re.compile(r"^- (?:((?:p:)?n\d{6}) |page `([^`]+)`)", re.M)
+
+
+class _Shown:
+    """What a session has put in front of its agent since the agent last spoke: the index's claims and pages, recall
+    and search results. Each reply is recorded with it, so a trace can follow a memory into what the agent said."""
+
+    def __init__(self):
+        self.ids, self.last = set(), None
+
+    def see(self, method, result):
+        if isinstance(result, str) and method in ("record", "inject"):
+            for claim, page in SHOWN_IN_INDEX.findall(result):
+                self.ids.add(claim or f"page:{page}")
+        elif isinstance(result, list) and method in ("recall", "search", "claims"):
+            for hit in result:
+                name = hit.get("id") or (f"page:{hit['slug']}" if hit.get("slug") else None)
+                if isinstance(name, str) and SHOWN_ID.fullmatch(name):
+                    self.ids.add(name)
+
+    def said(self, ref):
+        self.ids, self.last = set(), ref
+
+
 class SomniError(ValueError):
     pass
 
@@ -1746,8 +1771,11 @@ class SomniMemory:
 
     def record_many(self, items, *, context=None, images=(), omitted_images=0, clip=False,
                     image_bytes=DEFAULT_IMAGE_BYTES, resize=None, tool_ok=None, calls=None, via_word=None,
-                    word_stamp=None, outcome=None):
+                    word_stamp=None, outcome=None, shown=None, after=None):
         """Append several (source, text) records under one lock.
+
+        `shown` lists the memories and records an agent's reply had been shown since `after`, its session's last reply
+        (see trace.py).
 
         `calls` ([{tool, ok, start_ms, ms}]) times an action word's nested calls on the word's own result.
         """
@@ -1761,6 +1789,9 @@ class SomniMemory:
         if via_word is not None and (not isinstance(via_word, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", via_word)
                                      or len(items) != 1 or items[0][0] != "tool_result"):
             raise MemoryError("via_word names the action word that made one tool call")
+        if (shown or after) and (len(items) != 1 or items[0][0] != "agent_output"
+                                 or not all(isinstance(i, str) and SHOWN_ID.fullmatch(i) for i in [*(shown or ()), *([after] if after else [])])):
+            raise MemoryError("shown lists the IDs one agent reply had in view")
         context = _record_context(**(context or {}))
         if tool_ok is not None and (type(tool_ok) is not bool or len(items) != 1 or items[0][0] != "tool_result"):
             raise MemoryError("tool status requires one tool result")
@@ -1812,6 +1843,10 @@ class SomniMemory:
                     record["via_word"] = via_word
                 if word_stamp:
                     record["word"] = word_stamp
+                if shown:
+                    record["shown"] = sorted(set(shown))
+                if after:
+                    record["after"] = after
                 if is_outcome:
                     record["outcome"] = outcome
                 if attachments:
@@ -3485,7 +3520,8 @@ def _package_version():
 
 
 def _handle_request(memory, method, args, *, writable, context=None, image_bytes=DEFAULT_IMAGE_BYTES,
-                    resize=None, viewed=None, actions=False, daydream=None, contributor=False, peer=False, personal=None):
+                    resize=None, viewed=None, actions=False, daydream=None, contributor=False, peer=False, personal=None,
+                    shown=None):
     if daydream is not None and method in {"phase", "record", "note", "wiki", "action_tools", "share"}:
         raise MemoryError("a daydream may only read memory and submit its pass")
     # A second Pi on the store may append records: a contributor (such as a sub-agent) or a peer (another session of
@@ -3508,7 +3544,10 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         ref = memory.record(args["source"], args["text"], context=context, images=images, omitted_images=omitted,
                             clip=True, image_bytes=image_bytes, resize=resize, tool_ok=args.get("tool_ok"),
                             calls=args.get("calls"), via_word=args.get("via_word"),
+                            **({"shown": shown.ids, "after": shown.last} if shown and args["source"] == "agent_output" else {}),
                             word_stamp=_word_stamp(memory, args) if actions and args.get("word") is True else None)
+        if shown and args["source"] == "agent_output":
+            shown.said(ref)
         return ref if index_bytes is None else _layered_index(memory, personal, index_bytes, query=query,
                                                               words=_index_word_names(args) if actions else None)
     elif method == "note":
@@ -3811,6 +3850,7 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                 reply(request_id, error=str(exc))
         return
     personal = _open_personal(personal_path, scheduled_verification=True) if personal_path else None
+    shown = _Shown() if record and os.environ.get("SOMNI_TRACE_SHOWN") == "1" else None
     lease = _Lease(memory)
     slot = _SessionSlot(memory, session_label) if record else None
     try:
@@ -3867,7 +3907,9 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                 result = _handle_request(memory, request["method"], request["args"], writable=owner, context=context,
                                          image_bytes=image_bytes, resize=resize, viewed=viewed,
                                          actions=actions, contributor=bool(record and not owner),
-                                         peer=bool(record and not owner and peer), personal=personal)
+                                         peer=bool(record and not owner and peer), personal=personal, shown=shown)
+                if shown:
+                    shown.see(request["method"], result)
                 reply(request_id, result=result)
             except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
                 reply(request_id, error=str(exc))
