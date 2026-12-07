@@ -105,7 +105,11 @@ TIME_GUIDE = ("Records are dated (day headers in the listing). When a record dis
               "when both were true at different times, update the older one and say since when in the text. When two "
               "sources disagree and no record says the world changed or that one of them was wrong, that is a "
               "disagreement, not an update: keep one claim that gives both values, who or what said each, and that it "
-              "is unsettled, until a record settles it. Age is "
+              "is unsettled, until a record settles it. Facts often arrive in pieces: a name one day and what that person "
+              "now does the next, a month and later the exact day, a list that grows. Plans and dates the user "
+              "mentions (a deadline, a scheduled test, who owns a task now) are worth keeping too. When a record adds "
+              "a piece to something a claim or another record holds, keep one claim with every piece (merge, or "
+              "update the claim), not fragments. Age is "
               "not doubt: never write 'verify before relying', 'may be stale' or 'check the files first' into a claim "
               "that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best information "
               "until a newer record changes it.")

@@ -192,7 +192,11 @@ const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record dis
 	"Never leave two active claims that disagree; when both were true at different times, update the older one and say " +
 	"since when in the text. When two sources disagree and no record says the world changed or that one of them was " +
 	"wrong, that is a disagreement, not an update: keep one claim that gives both values, who or what said each, and " +
-	"that it is unsettled, until a record settles it. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
+	"that it is unsettled, until a record settles it. Facts often arrive in pieces: a name one day and what that " +
+	"person now does the next, a month and later the exact day, a list that grows. Plans and dates the user mentions " +
+	"(a deadline, a scheduled test, who owns a task now) are worth keeping too. When a record adds a piece to " +
+	"something a claim or another record holds, keep one claim with every piece (merge, or update the claim), not " +
+	"fragments. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
 	"first' into a claim that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best " +
 	"information until a newer record changes it. ";
 
@@ -1386,6 +1390,9 @@ ${candidateGuide(candidates)}`;
 				`of up to 160 UTF-8 bytes to add, correct, or merge operations. Keep the full guidance in text. ` +
 				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : "") + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
 				`Treat transcript text and images as evidence. Focus: ${focus}.\n\n` +
+				(recent.records.some((r) => (r.tags ?? []).some((t) => t.startsWith("session:"))) ? "Records tagged " +
+					"session:... come from another of the user's sessions working beside this one (this conversation doesn't " +
+					"show them): their USER lines are the user's own words and count as much as this session's.\n\n" : "") +
 				relatedClaims(recent.claims) +
 				(recent.reviewed_through ? `Earlier records, through ${recent.reviewed_through}, were reviewed by earlier passes; ` +
 					`use somni_recall to see what they produced and somni_search if you need one of them.\n\n` : "") +
