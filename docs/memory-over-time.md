@@ -30,6 +30,10 @@ An `update` takes the same fields as `correct` and must cite at least one record
 claim cites: a change has to show up in a later record. The dream prompt asks never to leave two active claims that
 disagree.
 
+Sometimes two sources disagree and nothing says the world changed or that one of them was wrong. The dream is then
+asked to keep one claim that gives both values and who or what said each, marked as unsettled, until a record settles
+it.
+
 The current claim keeps its history. The index shows it as
 `n000009 [...] Pens are red. (since 2026-11-24; before that: Pens are blue.)`, and `somni_recall` returns past
 versions below current ones, as `n000004 [PAST: true until 2026-11-24; now n000009; verified] Pens are blue.`, so

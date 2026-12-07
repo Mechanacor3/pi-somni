@@ -7,17 +7,23 @@ model for one pass, and reopens recording when the pass settles. While the dream
 invalid operation (for example, a quote that does not match) commits nothing and comes back with every reason, so the
 dream can fix it and resubmit the whole pass. The last attempt commits what is valid and lists the rejected operations
 in the pass record. A quote of formatted tool output (a file read's line numbers, markdown emphasis, wrapped lines,
-curly quotes) still matches when it appears once in its record, and is kept as the record spells it. A pass adds, corrects, updates, retracts, merges or
-promotes claims, and is bound to the transcript head it reviewed. A correction says a claim was wrong; an update says
-the world changed since it was true, and keeps it as history (see [Memory over time](memory-over-time.md)). Claim
-history is never deleted: corrections, updates and retractions keep their lineage. After a night dream, transcript
-records older than `memory.forget_after_days` keep only a stub.
+curly quotes) still matches when it appears once in its record, and is kept as the record spells it.
+
+A pass takes up to 128 operations. It adds, corrects, updates, retracts, merges or promotes claims, and is bound to the
+transcript head it reviewed. A correction says a claim was wrong; an update says the world changed since it was true,
+and keeps it as history (see [Memory over time](memory-over-time.md)). Claim history is never deleted: corrections,
+updates and retractions keep their lineage. After a night dream, transcript records older than
+`memory.forget_after_days` keep only a stub.
 
 - **Gists.** Dreams can supply an optional one-line `gist` of up to 160 UTF-8 bytes when they add, correct, or merge a
   claim. `somni_note` also accepts a gist. The index uses the gist; `somni_recall` returns the full claim text. All
   readers of a store that contains gists need a Somni version that supports them.
 - **Salience.** Dream guidance reserves salience 5 for up to two broadly useful claims per pass and uses 3 for an
   ordinary reusable lesson.
+- **Facts in pieces.** A name one day and that person's new job the next, a month and later the exact day: dreams are
+  asked to keep one claim with every piece, not fragments.
+- **Hunches.** An `uncertain` claim can be a guess worth keeping. Dreams are asked to word it as a guess, say what it
+  rests on, and add hints from independent sources as they turn up. The same source repeated adds nothing.
 - **Images.** With a vision-capable model, Somni attaches up to four recent images within a 1 MiB total budget. The
   dream can open older images with `somni_image` and cite one using `{"ref":"t000042","image_sha256":"<digest>"}`,
   after receiving it as an attachment or through the tool. Use `uncertain` for interpretations the evidence does not
@@ -50,8 +56,8 @@ so. An `image_sha256` may be a unique prefix of at least six hex characters, and
 cited record gets back the digests that record does have.
 
 A submission whose operations are all rejected commits nothing, lists each operation's reason, and says how many
-attempts are left. A submission with some valid operations commits those and lists the rest. With
-`SOMNI_LENIENT_IMAGE_EVIDENCE=1`, a citation whose image is wrong or wasn't viewed keeps its `{ref}`. A verified claim
+attempts are left. So does one with some valid operations, until the last attempt, which commits those and lists the
+rest. With `SOMNI_LENIENT_IMAGE_EVIDENCE=1`, a citation whose image is wrong or wasn't viewed keeps its `{ref}`. A verified claim
 left without a quote or image becomes uncertain, and the pass records each change in `image_downgrades`.
 
 ### Failed and interrupted dreams

@@ -52,7 +52,8 @@ saved session (not `--no-session`) and your session's model: with `daydreams.mod
 fork fails to start, the session's later daydreams start cold, and the notice says so.
 
 **Dream steps and the night's dream.** A forked daydream is a *dream step*: it reflects on the work since the last
-step and writes the lessons down as unverified (`uncertain`) claims citing their records, without quoting them. The
+step and writes the lessons down as unverified (`uncertain`) claims citing their records, without quoting them. It is
+asked for one lesson per lasting thing you said, also when you said it in passing or said several at once. The
 records' text is already in its conversation, so its prompt lists only their IDs. When a step commits, the session's
 next turn is shown what it added, so the agent can use those lessons right away, and the next step sees earlier
 steps in its own conversation. The night's `/somni-dream` starts from the day's unverified lessons: it checks each
