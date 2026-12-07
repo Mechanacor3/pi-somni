@@ -62,6 +62,7 @@ MAX_RECORD_BYTES = 8_192
 MAX_NOTE_BYTES = 4_096
 MAX_GIST_BYTES = 160
 MAX_INPUT_BYTES = 65_536
+MAX_DREAM_OPERATIONS = 128  # one pass: settling a busy day's claims takes an operation each; its bytes are capped too
 MAX_CLAIMS = 512
 MAX_TRANSCRIPT_RECORDS = 65_536
 MAX_DREAM_PASSES = 4_096
@@ -1989,8 +1990,10 @@ class SomniMemory:
                               f"got {'keys ' + ', '.join(sorted(map(str, proposal))) if isinstance(proposal, dict) else type(proposal).__name__}")
         operations = proposal["operations"]
         minimum = 0 if allow_empty else 1
-        if not isinstance(operations, list) or not minimum <= len(operations) <= 32:
-            raise MemoryError(f"dream proposal needs {minimum}-32 operations")
+        if not isinstance(operations, list) or not minimum <= len(operations) <= MAX_DREAM_OPERATIONS:
+            got = f"this one has {len(operations)}" if isinstance(operations, list) else f"got {type(operations).__name__}"
+            raise MemoryError(f"a dream proposal takes {minimum}-{MAX_DREAM_OPERATIONS} operations; {got}. "
+                              "Keep the most useful ones")
         usage = _usage(usage)
         proposal_bytes = canonical(proposal).encode("utf-8")
         if len(proposal_bytes) > MAX_INPUT_BYTES:
@@ -2964,7 +2967,7 @@ class SomniMemory:
                 operations.append({"op": "retire_action", "name": name, "reason": "file deleted by a human"})
         if not operations:
             return None
-        return self.dream({"schema": SCHEMA, "operations": operations[:32]}, partial=True,
+        return self.dream({"schema": SCHEMA, "operations": operations[:MAX_DREAM_OPERATIONS]}, partial=True,
                           actions={"author": "human", "reserved": reserved, "allow": allow})
 
     def _index_words(self, names, query, budget):
