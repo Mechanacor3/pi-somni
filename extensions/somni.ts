@@ -190,7 +190,9 @@ const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record dis
 	"If the world changed, the claim was true until then: use update ({\"op\":\"update\",\"claim_id\":...} with the " +
 	"newer evidence), which keeps the old claim as history. If the claim was wrong all along, use correct or retract. " +
 	"Never leave two active claims that disagree; when both were true at different times, update the older one and say " +
-	"since when in the text. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
+	"since when in the text. When two sources disagree and no record says the world changed or that one of them was " +
+	"wrong, that is a disagreement, not an update: keep one claim that gives both values, who or what said each, and " +
+	"that it is unsettled, until a record settles it. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
 	"first' into a claim that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best " +
 	"information until a newer record changes it. ";
 
@@ -1375,6 +1377,7 @@ ${candidateGuide(candidates)}`;
 				`(correct or retract the other), merge them if both hold, or update one if the world changed between them.\n` +
 				`${conflicts.map((c) => `- ${c.ours.id}: ${c.ours.text}` + (c.theirs ? `\n  vs ${c.theirs.id}: ${c.theirs.text}` : ` (${c.detail})`)).join("\n")}\n\n` : "";
 			const prompt = dayGuide + mergeGuide + `Dream pass. Review these transcript records and call somni_dream once with a proposal ` +
+				`covering all of them: settle any claims listed below, and add what the records teach that no claim holds yet ` +
 				`(add/correct/update/merge/retract claims; use an empty operations array if nothing should change). ` +
 				`For 'verified', cite an exact quote from the record or cite a screenshot you viewed as ` +
 				`{"ref":"t000001","image_sha256":"<digest>"}. Use somni_image for images not attached here. ` +

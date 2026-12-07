@@ -102,7 +102,10 @@ def render_pages(memory, body_chars=400):
 TIME_GUIDE = ("Records are dated (day headers in the listing). When a record disagrees with a claim, decide what "
               "happened. If the world changed, the claim was true until then: use update, which keeps it as history. "
               "If the claim was wrong all along, use correct or retract. Never leave two active claims that disagree; "
-              "when both were true at different times, update the older one and say since when in the text. Age is "
+              "when both were true at different times, update the older one and say since when in the text. When two "
+              "sources disagree and no record says the world changed or that one of them was wrong, that is a "
+              "disagreement, not an update: keep one claim that gives both values, who or what said each, and that it "
+              "is unsettled, until a record settles it. Age is "
               "not doubt: never write 'verify before relying', 'may be stale' or 'check the files first' into a claim "
               "that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best information "
               "until a newer record changes it.")
