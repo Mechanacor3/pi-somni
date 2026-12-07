@@ -131,8 +131,8 @@ const DAYDREAMS = !DAYDREAM_CHILD && (DAYDREAM_TURNS > 0 || DAYDREAM_MINUTES > 0
 const DAYDREAM_FOCUS = process.env.SOMNI_DAYDREAM_FOCUS?.trim() || "what will help later in this session and in future " +
 	"ones, from the newest records: what the user told you (preferences, corrections, and facts about them and their " +
 	"work), facts the work turned up and where they came from, and steps or checks that worked or failed. An answer the " +
-	"agent could not find is not a fact, so never turn a failed lookup into a claim. Keep the pass small; leave wiki " +
-	"pages to the night dream";
+	"agent could not find is not a fact, so never turn a failed lookup into a claim. Write one lesson for each lasting " +
+	"thing the user said, also when it came in passing or several came in one message; leave wiki pages to the night dream";
 const AUTH_ERROR = /\b(401|403)\b|unauthori[sz]ed|authenticat|token expired|credential|not logged in|api key/i;
 const DREAM_TOOLS = new Set(["somni_recall", "somni_search", "somni_image", "somni_dream", "somni_action_try", "somni_journal"]);
 const SUBMIT_TOOLS = new Set(["somni_dream", "somni_journal"]);
