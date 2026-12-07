@@ -196,7 +196,15 @@ const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record dis
 	"person now does the next, a month and later the exact day, a list that grows. Plans and dates the user mentions " +
 	"(a deadline, a scheduled test, who owns a task now) are worth keeping too. When a record adds a piece to " +
 	"something a claim or another record holds, keep one claim with every piece (merge, or update the claim), not " +
-	"fragments. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
+	"fragments. An uncertain claim is a hunch: a guess worth keeping while nothing contradicts it. Keep it worded " +
+	"as a guess with what it rests on; don't rewrite it into 'cause unknown' or drop what it guessed. Independent " +
+	"hints add up: when a record from a different source (another person, a file, a log or graph, a check in another " +
+	"session) bears on a hunch, correct the hunch (not update: the world didn't change) to cite it and say what it " +
+	"adds, and when two or more independent " +
+	"hints agree, say it is the likely answer and why. The same source again (repeated, forwarded, or the agent's " +
+	"own earlier guess) adds nothing: say whose word it is. A record against a hunch weakens it; one that disproves " +
+	"it corrects or retracts it. Keep each guess on its own subject: don't write general rules about how to treat " +
+	"guesses or uncertainty. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
 	"first' into a claim that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best " +
 	"information until a newer record changes it. ";
 
