@@ -165,6 +165,9 @@ def find(memory, query="", *, since=None, until=None, copies=()):
                     might.setdefault(item["ref"], f"{node} comes from it")
     for node in sorted(partial, key=partial.get, reverse=True):
         might.setdefault(node, "has some of it")
+    for node, why in says.items():
+        if node in memory.claims and why in ("says it", "has all the words") and not _words(query) <= _words(memory.claims[node]["text"]):
+            says[node] = "a note about it says it"  # its gist, or why it was retracted or doubted
     might = [(node, why) for node, why in might.items() if node not in built and node not in says]
     return {"says": [_row(memory, n, why) for n, why in sorted(says.items())],
             "built": [_row(memory, n, why) for n, why in sorted(built.items())],

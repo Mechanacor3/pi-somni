@@ -1629,7 +1629,7 @@ ${candidateGuide(candidates)}`;
 		}
 		requireWriteAccess();
 		const LEAVE = "Leave it out, as now", ONCE = "Keep this one", KEEP = "Keep things like this from now on",
-			NEVER = "Never keep things like this, even if I ask";
+			NEVER = "Never keep things like this";
 		const asked: string[] = [], once: string[] = [];
 		const add = { "privacy.keep": [] as string[], "privacy.never": [] as string[] };
 		for (const [n, item] of items.entries()) {
