@@ -250,22 +250,19 @@ class StoreDamage(SomniError):
 
 
 def _check_evidence_kind(item):
-    """Evidence may name its kind: a quote from the record's text, a stored image, or the record as a whole. The kind
-    must match what the citation holds. It isn't stored: the fields already say it."""
+    """Evidence may name its kind: a quote from the record's text, a stored image, or the record as a whole. What it
+    names must be there. A quote or image that comes with another kind is checked all the same, so it isn't refused. The kind
+    isn't stored: the fields already say it."""
     kind, ref = item["kind"], item["ref"]
     quote, image = item.get("quote") is not None, item.get("image_sha256") is not None
     if kind not in EVIDENCE_KINDS:
         raise MemoryError(f"evidence kind {kind!r} for {ref} must be one of {', '.join(EVIDENCE_KINDS)}")
     if kind == "quote" and not quote:
         raise MemoryError(f"evidence for {ref} is of kind quote but has none: copy the exact words from the record into "
-                          '"quote", or use kind record')
+                          '"quote", or, for an uncertain claim, use kind record')
     if kind == "image" and not image:
         raise MemoryError(f"evidence for {ref} is of kind image but names none: put the image's digest in "
-                          '"image_sha256", or use kind record')
-    extra = [name for name, there in (("quote", quote and kind != "quote"), ("image_sha256", image and kind != "image")) if there]
-    if extra:
-        raise MemoryError(f"evidence for {ref} is of kind {kind} but also has {' and '.join(extra)}: leave it out, or cite "
-                          "the record once more for it")
+                          '"image_sha256", or, for an uncertain claim, use kind record')
 
 
 def _fault(exc):

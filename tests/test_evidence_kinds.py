@@ -38,12 +38,16 @@ class EvidenceKinds(unittest.TestCase):
         self.assertEqual(self.dream({"ref": self.said, "kind": "record"}, status="uncertain"), [{"ref": self.said}])
         self.assertEqual(self.dream(quote), [quote])  # no kind: the fields say it
 
-    def test_a_kind_that_does_not_match_its_fields_says_how_to_fix_it(self):
+    def test_a_quote_counts_whatever_kind_it_comes_with_and_is_still_checked(self):
+        quote = {"ref": self.said, "quote": "closes at 22:00"}
+        self.assertEqual(self.dream({**quote, "kind": "record"}), [quote])
+        with self.assertRaisesRegex(SomniError, "must occur exactly"):
+            self.dream({**quote, "kind": "record", "quote": "closes at 23:00"})
+
+    def test_a_kind_whose_field_is_missing_says_how_to_fix_it(self):
         for item, reason in (
                 ({"kind": "quote"}, 'of kind quote but has none: copy the exact words from the record into "quote"'),
                 ({"kind": "image"}, 'of kind image but names none: put the image\'s digest in "image_sha256"'),
-                ({"kind": "record", "quote": "closes at 22:00"}, "of kind record but also has quote: leave it out"),
-                ({"kind": "quote", "quote": "closes at 22:00", "image_sha256": "abc"}, "but also has image_sha256"),
                 ({"kind": "hearsay"}, "must be one of quote, image, record")):
             with self.subTest(item=item), self.assertRaises(SomniError) as refused:
                 self.dream({"ref": self.said, **item}, status="uncertain")

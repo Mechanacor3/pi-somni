@@ -22,8 +22,10 @@ MAX_REASON = 300
 SYSTEM = """You check an assistant's new memories before they are saved as verified. For each claim you see the records it \
 cites and, if it replaces a memory, that memory. Judge only whether these support the claim.
 
-Answer with one JSON object: {"checks": [{"claim": 1, "verdict": "full"}, {"claim": 2, "verdict": "partial", "part": "at 10", \
-"reason": "..."}]} with one entry per claim.
+Answer with one JSON object: {"checks": [{"claim": 1, "part": "on Friday", "from": "t000012", "verdict": "full"}, {"claim": 2, \
+"part": "at 10", "from": null, "verdict": "partial", "reason": "..."}]} with one entry per claim.
+- "part": the part of the claim that is hardest to find in what you see, copied word for word from the claim.
+- "from": the ID of the record or replaced memory that gives that part, about the same thing. null if none does.
 - "full": whoever said or wrote these records, shown the claim, would say "yes, that's what I said". Fair paraphrase, and taking USER to \
 be the user, count as support.
   - Read the records together. Facts arrive in pieces, and people don't repeat what they said before: a later record about the same \
@@ -36,7 +38,7 @@ that names the day, week or month they point to is supported.
   - A claim may say less than the records, or say it more loosely. Judge what it says, not what it leaves open: don't ask for a \
 unit, a year, an exact day or a detail that the claim doesn't give.
 - "partial": some part of the claim is new: a name, number, date, cause, condition, or a scope wider than what was said ("always", \
-"every project") that no record gives. "part" is that part, copied word for word from the claim.
+"every project") that nothing you see gives. A guess ("I think", "not sure") doesn't support a claim that states it as a fact.
 - "conflicting": the records contradict each other about it, or the claim contradicts a current memory shown with it. Say which \
 memory, which of the two the sources favour and why: newer, first-hand, or the user's own words beat older or second-hand ones, \
 and repetition counts only when it comes from separate sources. If nothing favours either, say that. Two memories about \
@@ -107,7 +109,7 @@ def question(store, personal, operations, rivals, sources, known=()):
         for node in parents if op["op"] in ("correct", "update") else ():
             old = _resolve(store, personal, node, "claim")[1]
             if old:
-                lines.append(f"It {'replaces, because things changed,' if op['op'] == 'update' else 'corrects'} the {old['status']} memory: {old['text']}")
+                lines.append(f"It {'replaces, because things changed,' if op['op'] == 'update' else 'corrects'} the {old['status']} memory {node}: {old['text']}")
         for item in evidence:
             _, record = _resolve(store, personal, item.get("ref"), "record")
             if not record:

@@ -21,8 +21,8 @@ updates and retractions keep their lineage. After a night dream, transcript reco
 - **Salience.** Dream guidance reserves salience 5 for up to two broadly useful claims per pass and uses 3 for an
   ordinary reusable lesson.
 - **Evidence.** Each citation names a transcript record and, for a verified claim, the exact `quote` or the stored image
-  (`image_sha256`) that shows it. It can also say its `kind` (`quote`, `image` or `record`); one that doesn't match its fields is
-  refused with how to fix it. Cite a record twice to use both its words and its image.
+  (`image_sha256`) that shows it. It can also say its `kind` (`quote`, `image` or `record`); a `quote`
+  or `image` without one is refused with how to fix it.
 - **Facts in pieces.** A name one day and that person's new job the next, a month and later the exact day: dreams are
   asked to keep one claim with every piece, not fragments.
 - **Hunches.** An `uncertain` claim can be a guess worth keeping. Dreams are asked to word it as a guess, say what it
