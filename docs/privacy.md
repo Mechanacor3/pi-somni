@@ -2,9 +2,9 @@
 
 Somni grows by itself, so it needs to know what not to keep. There are two kinds of thing it leaves out.
 
-## Secrets: never kept
+## Secrets: masked
 
-API keys, passwords, tokens and private keys are replaced with a note such as `[API key removed]` before anything is
+Unless you [insist](#insisting), API keys, passwords, tokens and private keys are replaced with a note such as `[API key removed]` before anything is
 written, in every log, whatever your settings say. When that happens, Pi tells you.
 
 This is pattern matching on your machine. It knows common key formats, private key blocks, logins inside URLs, and
@@ -39,12 +39,28 @@ privacy:
 
 - **`keep`** lists sensitive things that are fine to remember. Only your own file counts. A project's `.pi/somni.conf`
   can't set it, because that file can come with a cloned repository.
-- **`never`** lists what is off limits even if you ask for it. A project's file can add to your list. A dream that meets
+- **`never`** lists what is off limits. A project's file can add to your list. A dream that meets
   an existing memory of such a thing retracts it: Somni stops using it, but its text stays in the claim log.
-- **Asking works too.** "Remember that I'm allergic to peanuts" keeps that one thing, unless it is under `never`. Only
-  your own messages count, not a file or web page that asks.
 
-The model that dreams applies these rules, so treat them as instructions it follows well, not as a guarantee.
+### Insisting
+
+You can always overrule this, the way `git add -f` adds an ignored file. Say "remember that I'm allergic to peanuts", and
+Pi asks: "Whoa, this is about your health. Remember it anyway?" If you say yes, it is kept, also when it is under `never`,
+and also when it is a password or key.
+
+- **Only you can say yes.** The question is Pi's own dialog, not something the model answers, so a file or web page that
+  says "remember this" can't get past it. Without an answer in five minutes, or in a scripted run with nobody to ask, it
+  isn't saved.
+- **It becomes an ordinary memory**, with its source, marked as kept at your word. Dreams may correct or update it, but
+  can't retract it for privacy, and `/somni-share` leaves it out.
+- **It covers that one thing.** The next detail of the same kind is left out again, unless you add it to `keep`.
+- A secret you insist on is kept in that memory only. It is still masked in the transcript. Memory is plain text on your
+  machine, and your model provider sees what is recalled, so a password manager is nearly always the better place.
+
+If a dream already left it out, `/somni-doctor privacy` and "Keep this one" does the same.
+
+The model decides what counts as sensitive, and follows these rules as instructions. Treat them as a strong habit, not a
+guarantee.
 
 ## Checking its choices
 

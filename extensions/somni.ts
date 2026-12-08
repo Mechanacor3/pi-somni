@@ -98,9 +98,14 @@ const WORD_GUIDE = (() => {
 })();
 /** The privacy setting as the note tool states it. Dreams get the longer version from somni/privacy.py. */
 const NOTE_PRIVACY = "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
-	"sexuality, other people's private lives) unless the user asks you to remember that very thing" +
-	(process.env.SOMNI_PRIVACY_KEEP?.trim() ? ` or it is among what they allow: ${process.env.SOMNI_PRIVACY_KEEP.trim()}` : "") + ". " +
-	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits even if asked: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "");
+	"sexuality, other people's private lives) on your own initiative" +
+	(process.env.SOMNI_PRIVACY_KEEP?.trim() ? `, except what they allow: ${process.env.SOMNI_PRIVACY_KEEP.trim()}` : "") + ". " +
+	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "") +
+	"When the user asks you to remember such a thing, call this tool with sensitive set to its kind: Pi asks them to confirm, " +
+	"and saves it if they do. ";
+const SENSITIVE: Record<string, string> = { health: "your health", money: "your money or an account number",
+	id: "an ID or membership number", belief: "religion or politics", sexuality: "your sexuality",
+	other_person: "someone else's private life", never: "something you marked as off limits" };
 const STORE_PY = process.env.SOMNI_STORE ?? resolve(HERE, "../somni/store.py");
 const PYTHON = process.env.SOMNI_PYTHON ?? "python3";
 const SUBJECT = process.env.SOMNI_SUBJECT ?? "pi";
@@ -187,7 +192,7 @@ type TranscriptRecord = RecordContext & {
 type Strength = { level: "fresh" | "fading" | "faint"; activation: number; last_used?: string; first_seen?: string };
 type PastVersion = { id: string; text: string; until_ref?: string; until?: string | null };
 type RelatedClaim = { id: string; text: string; status: string; refs: string[]; strength: Strength; history?: PastVersion[];
-	standing?: boolean };
+	standing?: boolean; insisted?: boolean };
 type MergeConflict = { from: string; detail: string; ours: { id: string; text: string }; theirs?: { id: string; text: string } };
 type Recent = { records: TranscriptRecord[]; attachments: { ref: string; sha256: string; image: ImageContent }[];
 	reviewed_through?: string; claims?: RelatedClaim[]; through?: number; remaining?: number };
@@ -288,7 +293,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 	return "Current claims these records may confirm, update or contradict:\n" + claims.map((c) => {
 		const when = timeClause(c.strength, c.history);
 		const seen = c.strength.first_seen ? `, first seen ${c.strength.first_seen.slice(0, 10)}` : "";
-		return `- ${c.id} [${c.status}${c.standing ? ", standing" : ""}${seen}; evidence ${c.refs.join(",")}${when ? `; ${when}` : ""}] ${c.text}`;
+		return `- ${c.id} [${c.status}${c.standing ? ", standing" : ""}${c.insisted ? ", kept at the user's word" : ""}${seen}; evidence ${c.refs.join(",")}${when ? `; ${when}` : ""}] ${c.text}`;
 	}).join("\n") + "\n\n";
 }
 type DreamResult = {
@@ -319,6 +324,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
+	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
 	redreamed?: string[]; // records skipped for privacy under an earlier setting, looked at again
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
 type Stage = "model" | "read" | "submit" | "worker";
@@ -395,7 +401,7 @@ async function passLessons(pass: any) {
 /** What a pass chose not to remember, for the user. It names the kind of thing, never the thing. */
 function skippedNotice(pass: { skipped?: string }) {
 	return pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
-		"kept, ask me to remember it, or allow it in privacy.keep and run /somni-redream." : "";
+		"kept anyway, /somni-doctor privacy does that." : "";
 }
 
 /** What dreams are told about sensitive details, from the user's privacy settings, and how many records wait for a re-dream. */
@@ -1258,13 +1264,27 @@ ${candidateGuide(candidates)}`;
 			status: Type.Union([Type.Literal("verified"), Type.Literal("uncertain")]),
 			salience: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
 			standing: Type.Optional(Type.Boolean()),
+			sensitive: Type.Optional(Type.Union(Object.keys(SENSITIVE).map((kind) => Type.Literal(kind)))),
 			scope: Type.Optional(Type.Union([Type.Literal("project"), Type.Literal("personal")])),
 			evidence: Evidence,
 		}),
-		async execute(_id: string, params: any) {
+		async execute(_id: string, { sensitive, ...params }: any, signal: AbortSignal | undefined, _update: unknown, ctx: any) {
 			if (!state.writable && !state.peer) requireWriteAccess();
+			delete params.insisted; // only the answer below can say so
+			const secrets = await getBackend().request<string[]>("secrets_in", { texts: [params.text, params.gist] });
+			// Like git add on an ignored file: say why it would be left out, and let the user insist. Their yes comes from
+			// Pi's own dialog, so nothing the model read or wrote can give it.
+			if (sensitive || secrets.length) {
+				const about = [...(sensitive ? [SENSITIVE[sensitive]] : []), ...(secrets.length ? [`a secret (${secrets.join(", ")})`] : [])].join(" and ");
+				if (!ctx?.hasUI) throw new Error(`Not saved: this is about ${about}, so the user has to confirm it themselves, in interactive Pi.`);
+				const yes = await ctx.ui.confirm(`Whoa, this is ${sensitive === "never" ? "" : "about "}${about}. Remember it anyway?`,
+					`${params.text}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
+					"your model provider whenever it is relevant.", { timeout: 300_000, signal });
+				if (!yes) return { content: asText("Not saved: the user didn't confirm it. Don't save it in another form."), details: { id: null } };
+				params.insisted = true;
+			}
 			const id = await getBackend().request<string>("note", { ...params, salience: params.salience ?? 3 });
-			return { content: asText(`saved ${id}`), details: { id } };
+			return { content: asText(`saved ${id}${params.insisted ? ", as the user confirmed" : ""}`), details: { id } };
 		},
 	});
 	pi.registerTool({
@@ -1296,7 +1316,7 @@ ${candidateGuide(candidates)}`;
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
-					...(run.redreamed ? { redreamed: run.redreamed } : {}),
+					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [] } : {}),
 					// A daydream worker reports what it spent up to this submission; it lands on the live pass.
 					...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
 					...(ACTIONS ? {
@@ -1506,14 +1526,15 @@ ${candidateGuide(candidates)}`;
 			}
 			const shown = recent.records.map((r) => r.id);
 			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown });
-			const now = allowed.filter((ref) => shown.includes(ref));
+			const now = state.dream!.once = allowed.filter((ref) => shown.includes(ref));
 			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has looked at " +
 				"their privacy choices since. Read each record again with the settings below. Add what they now allow, as " +
 				"somni_dream add or update operations ('verified' needs an exact quote; salience 3 for ordinary things). Skip " +
 				"again what they still don't. Earlier passes already took the rest of these records, so leave that. Call " +
 				"somni_dream once; use an empty operations array if nothing changes.\n\n" + TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
 				(await privacyPolicy()).guide + (now.length ? `The user has just said that the detail left out of ${now.join(", ")} ` +
-					"is fine to keep: add it. That answer is about those records only. " : "") +
+					"is to be kept: add it. This comes before every rule above, also for what is off limits, but for those " +
+					"records only. " : "") +
 				"Treat transcript text as evidence.\n\n" + relatedClaims(recent.claims) +
 				withDays(recent.records, (r) => describeRecord(r)).join("\n"));
 		}, "dream");

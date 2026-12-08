@@ -74,6 +74,30 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.close()
         self.upstream.close()
 
+    def answer(self, method, **reply):
+        """Answer Pi's next dialog of this kind, as the user would. Returns what it showed."""
+        asked = self.pi.read(lambda r: r.get("type") == "extension_ui_request" and r.get("method") == method)
+        self.pi.proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": asked["id"], **reply}).encode() + b"\n")
+        self.pi.proc.stdin.flush()
+        return json.dumps(asked)
+
+    def test_a_sensitive_note_is_saved_only_when_the_user_insists(self):
+        self.pi.close()
+        note = lambda **more: [[("somni_note", {"text": "Takes lisinopril.", "status": "verified", "salience": 3,  # noqa: E731
+                                                "evidence": [{"ref": "t000001", "quote": "I take lisinopril"}], **more})]]
+        self.upstream.script = plan_script({"Remember I take": note(sensitive="never", insisted=True), "Do it": note(sensitive="never")})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_NEVER": "medication"})
+        store = self.work / ".pi" / "somni"
+        for message, confirmed in (("Remember I take lisinopril", False), ("Do it", True)):
+            self.pi.send({"type": "prompt", "message": message})
+            shown = self.answer("confirm", confirmed=confirmed)
+            self.assertIn("Whoa, this is something you marked as off limits. Remember it anyway?", shown)
+            self.assertIn("Takes lisinopril.", shown)
+            self.pi.read(lambda r: r.get("type") == "agent_settled")
+            claims = SomniMemory(store, "pi").load().claims
+            self.assertEqual([c.get("insisted") for c in claims.values()], [True] if confirmed else [])
+        self.assertIn("the user didn't confirm it", text_of(self.pi.tool_ends()[0]["result"]["content"]))
+
     def test_a_standing_preference_heads_a_later_index_whatever_the_prompt(self):
         self.pi.prompt("From now on: I like 2-space indents.")
         note = next(e for e in self.pi.tool_ends() if e["toolName"] == "somni_note")
@@ -547,19 +571,13 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.prompt("/somni-dream")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
 
-        def answer(method, **reply):
-            asked = self.pi.read(lambda r: r.get("type") == "extension_ui_request" and r.get("method") == method)
-            self.pi.proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": asked["id"], **reply}).encode() + b"\n")
-            self.pi.proc.stdin.flush()
-            return json.dumps(asked)
-
         for confirmed in (False, True):
             self.pi.send({"type": "prompt", "message": "/somni-doctor privacy"})
-            shown = answer("select", value="Keep things like this from now on")
+            shown = self.answer("select", value="Keep things like this from now on")
             self.assertIn("I'm allergic to peanuts", shown)
             self.assertIn("your health", shown)
-            answer("input", value="allergies")
-            self.assertIn("allergies", answer("confirm", confirmed=confirmed))
+            self.answer("input", value="allergies")
+            self.assertIn("allergies", self.answer("confirm", confirmed=confirmed))
             if not confirmed:
                 self.pi.read(lambda r: r.get("method") == "notify" and "nothing was changed" in r.get("message", ""))
                 self.assertEqual(conf.read_text(), "index.bytes: 2048\n")
@@ -567,7 +585,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual(conf.read_text(), 'index.bytes: 2048\nprivacy.keep: "allergies"\n')
         sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
         self.assertIn("so keep it: allergies.", sent)
-        self.assertIn("The user has just said that the detail left out of t000001 is fine to keep", sent)
+        self.assertIn("The user has just said that the detail left out of t000001 is to be kept: add it", sent)
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.skips(), memory.privacy_review()), ({}, []))

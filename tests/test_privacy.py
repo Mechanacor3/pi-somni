@@ -219,6 +219,77 @@ class Skipping(StoreCase):
         self.assertNotIn("lisinopril", self.on_disk())
 
 
+class Insisting(StoreCase):
+    """Like git add -f: told it is left out, the user says to keep it anyway."""
+
+    def note(self, text, ref, memory=None, **options):
+        memory = memory or self.memory
+        memory.load().set_phase("open")
+        claim = memory.add_note(text, "uncertain", [{"ref": ref}], 3, insisted=True, **options)
+        memory.set_phase("closed")
+        return claim
+
+    def test_it_is_an_ordinary_claim_that_dreams_cannot_drop_for_privacy(self):
+        ref, = self.say("remember my divorce hearing is on 9 March")
+        claim = self.note("The user's divorce hearing is on 9 March.", ref)
+        retract = {"op": "retract", "claim_id": claim, "evidence": [{"ref": ref}]}
+        with self.assertRaisesRegex(S.MemoryError, "insisted"):
+            self.dream({**retract, "reason": "privacy"})
+        self.assertNotIn("insisted", self.memory.note_log[0]["claim"], "the claim itself keeps its 0.11 form")
+        self.dream({"op": "update", "claim_id": claim, "text": "The hearing moved to 12 March.", "status": "uncertain", "salience": 3,
+                    "evidence": [{"ref": self.say("the hearing moved to 12 March")[0]}]})
+        fresh = self.open("project")
+        self.assertTrue(fresh.claims["n000002"]["insisted"], "what replaces it is kept at their word too")
+        self.assertTrue(fresh.related_claims(fresh.transcript)[0]["insisted"])
+        self.dream({**retract, "claim_id": "n000002", "reason": "the hearing was cancelled"})
+        self.assertEqual(self.memory.load().claims["n000002"]["state"], "retracted", "other reasons still count")
+
+    def test_the_user_is_not_told_again_that_it_is_left_out(self):
+        ref, = self.say("remember I take lisinopril")
+        self.note("Takes lisinopril.", ref)
+        self.assertNotIn("skipped", S._dream_summary(self.dream(SKIP)))
+        self.assertEqual(self.memory.load().privacy_review(), [])
+
+    def test_a_secret_stays_in_that_claim_and_what_replaces_it_only(self):
+        ref, = self.say(f"remember the door key {KEY}")
+        self.memory.removed_secrets()
+        claim = self.note(f"The door key is {KEY}.", ref)
+        self.assertEqual(self.memory.removed_secrets(), {})
+        other = KEY[:-4] + "Zz99"
+        self.dream({"op": "correct", "claim_id": claim, "text": f"The front door key is {KEY}.", "evidence": [{"ref": ref}]},
+                   {"op": "add", "text": f"A key is {KEY}.", "status": "uncertain", "salience": 3, "evidence": [{"ref": ref}]},
+                   {"op": "correct", "claim_id": "n000002", "text": f"Keys: {KEY} and {other}.", "evidence": [{"ref": ref}]})
+        texts = [c["text"] for c in self.memory.load().claims.values()]
+        self.assertEqual(texts[1:3], [f"The front door key is {KEY}.", "A key is [API key removed]."])
+        self.assertNotIn(other, self.on_disk())
+        self.assertNotIn(KEY, (self.root / "project" / "somni-v1" / "transcript.jsonl").read_text())
+
+    def test_keep_this_one_in_a_redream_counts_as_insisting(self):
+        self.say("I'm allergic to peanuts")
+        self.dream(SKIP)
+        S._handle_request(self.memory, "dream", {"through": 1, "redreamed": ["t000001"], "once": ["t000001"],
+                          "proposal_json": json.dumps({"schema": 1, "operations": [
+                              {"op": "add", "text": "Allergic to peanuts.", "status": "uncertain", "salience": 3,
+                               "evidence": [{"ref": "t000001"}]}]})}, writable=True, viewed=set())
+        self.assertTrue(self.memory.load().claims["n000001"]["insisted"])
+
+    def test_it_survives_a_merge_and_the_personal_store_and_is_never_shared(self):
+        other = self.open("other")
+        self.say("I work on the parser")
+        ref, = self.say("remember I take lisinopril", memory=other)
+        self.note("Takes lisinopril.", ref, memory=other)
+        _, details = M.plan(self.memory.load(), other.load(), unrelated=True, label="laptop")
+        M.apply(self.memory, other, details)
+        self.assertTrue(self.memory.load().claims["n000001"]["insisted"])
+        material = S._handle_request(self.memory, "share_material", {"topic": ""}, writable=True)
+        self.assertNotIn("lisinopril", material["claims"])
+        personal = self.open("personal")
+        self.memory.set_phase("open")
+        S._handle_request(self.memory, "note", {"text": "Takes lisinopril.", "status": "uncertain", "salience": 3, "scope": "personal",
+                                                "evidence": [{"ref": "t000002"}], "insisted": True}, writable=True, personal=personal)
+        self.assertTrue(personal.load().claims["n000001"]["insisted"])
+
+
 class Redreaming(StoreCase):
     def request(self, method, **args):
         return S._handle_request(self.memory, method, args, writable=True, viewed=set())
@@ -278,7 +349,7 @@ class Guide(unittest.TestCase):
         self.assertNotIn("never", plain.split("kind:")[1])
         told = guide({"SOMNI_PRIVACY_KEEP": "my\nallergies", "SOMNI_PRIVACY_NEVER": "my divorce"})
         self.assertIn("keep it: my allergies.", told)
-        self.assertIn("Off limits, even if asked: my divorce.", told)
+        self.assertIn("Off limits, whatever else is said here: my divorce.", told)
         self.assertIn("never", told.split("kind:")[1])
         self.assertNotIn("skip", guide({}, skips=False))
 

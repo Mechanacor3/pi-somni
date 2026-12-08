@@ -278,7 +278,7 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
         report["review"]["hint"] = ("this store had records no dream reviewed, so the next dream reviews the imported "
                                     "ones too: dream before you merge")
     details = {"imported": imported, "count": seq, "head": head, "bound": bound,
-               "operations": operations, "forget": to_forget, "restore": to_restore,
+               "operations": operations, "new_claims": new_map, "forget": to_forget, "restore": to_restore,
                "pass": {"from": label, "fork": fork, "base_records": k, "base_note_events": nb,
                         "their_heads": {key: theirs.state.get(key) for key in
                                         ("transcript_count", "transcript_head", "notes_head", "dreams_head")},
@@ -325,7 +325,9 @@ def apply(ours, theirs, details):
         finally:
             ours.transcript, ours._records_by_id = real_transcript, real_records
         proposal = S.canonical({"merge": details["pass"], "operations": details["operations"]}).encode("utf-8")
-        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge",
+        # What the user insisted on there, they insisted on here.
+        insisted = {new for their_id, new in details["new_claims"].items() if theirs.claims[their_id].get("insisted")}
+        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge", insisted=insisted,
                            forgot={str(seq): S.sha(stub) for seq, stub in forget.items()},
                            merge={"records": encoded, "count": details["count"], "head": details["head"],
                                   "bound": bound, "bound_head": bound_head, "report": details["pass"]})

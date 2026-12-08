@@ -68,8 +68,9 @@ How to write one:
   narrow cases.
 - Never save secrets, passwords, tokens or keys, even if the user shows you one.
 - Leave out sensitive details (health, the user's money, ID numbers, religion, politics, sexuality, other people's
-  private lives) unless the user asked you to remember that very thing or allows it in `privacy.keep`. Never change the
-  privacy settings yourself.
+  private lives) unless `privacy.keep` allows them. When the user asks you to remember one, call `somni_note` with
+  `"sensitive"` set to its kind (`health`, `money`, `id`, `belief`, `sexuality`, `other_person`, or `never` for what they
+  marked off limits). Pi asks them to confirm. If they say no, drop it. Never change the privacy settings yourself.
 
 When the user says "remember this", save the note and tell them briefly what you saved. When
 they say a memory is wrong, save the correction as a note. Then suggest

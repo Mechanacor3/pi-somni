@@ -126,10 +126,11 @@ def material(memory, personal, topic, *, record_hash, personal_claim):
     def pick(store):
         if store is None:
             return []
-        active = [claim for claim in store.claims.values() if claim["state"] == "active"]
+        # "Remember it anyway" was about the user's own memory, not about telling other people.
+        active = [claim for claim in store.claims.values() if claim["state"] == "active" and not claim.get("insisted")]
         if topic and topic.strip():
             hits = [hit for hit in store.recall(topic, limit=50) if hit["state"] == "active"]
-            return [store.claims[hit["id"]] for hit in hits][:MATERIAL_CLAIMS]
+            return [claim for hit in hits if not (claim := store.claims[hit["id"]]).get("insisted")][:MATERIAL_CLAIMS]
         active.sort(key=lambda c: (c["status"] != "verified", -c["salience"], c["id"]))
         return active[:MATERIAL_CLAIMS]
     lines = []
@@ -237,6 +238,8 @@ def build(memory, personal, proposal, *, record_hash, personal_prefix, version, 
         items = []
         for claim_id in dict.fromkeys(cited):
             store, claim = _resolve(claim_id, memory, personal, personal_prefix)
+            if claim.get("insisted"):
+                raise ShareError(f"guideline {number}: {claim_id} is something private the user chose to keep for themselves; leave it out")
             item = evidence(store, claim, record_hash)
             item["claim"] = claim_id
             item["personal"] = store is personal

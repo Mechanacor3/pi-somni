@@ -1118,9 +1118,13 @@ class SomniMemory:
     def _is_blank(record):
         return "forgotten" in record and record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
 
+    def _insisted_refs(self):
+        return {item["ref"] for claim in self.claims.values() if claim["state"] == "active" and claim.get("insisted")
+                for item in claim["evidence"]}
+
     def privacy_review(self, limit=3):
         """The latest things dreams left out that the user hasn't been asked about, with the text while it is whole."""
-        asked = set(self._privacy_asked())
+        asked = {*self._privacy_asked(), *self._insisted_refs()}
         out = []
         for ref, skip in sorted(self.skips().items(), key=lambda item: item[0], reverse=True):
             record = self._records_by_id.get(ref)
@@ -1369,7 +1373,8 @@ class SomniMemory:
                 if not isinstance(claim, dict) or claim.get("id") != expected_id:
                     raise MemoryError("invalid or duplicate claim event")
                 cls._validate_claim(claim, transcript, claims)
-                claims[claim["id"]] = {**claim, "state": "active", **({"created_at": event["at"]} if "at" in event else {})}
+                claims[claim["id"]] = {**claim, "state": "active", **({"created_at": event["at"]} if "at" in event else {}),
+                                       **cls._insisted(claim, claims, event.get("insisted") is True)}
                 replaced = claim.get("replaces")
                 if replaced:
                     if replaced not in claims or claims[replaced]["state"] != "active":
@@ -1395,6 +1400,13 @@ class SomniMemory:
             else:
                 raise MemoryError("unknown note event operation")
         return claims
+
+    @staticmethod
+    def _insisted(claim, claims, now=False):
+        """Whether the user said "remember it anyway" about this claim, or about one it replaces or merges. The mark is on
+        the log event, not in the claim, so an older Somni still opens the memory."""
+        parents = [claim.get("replaces"), *claim.get("merged_from", ())]
+        return {"insisted": True} if now or any(claims.get(p, {}).get("insisted") for p in parents if p) else {}
 
     @staticmethod
     def _supersede(claims, claim):
@@ -1948,6 +1960,24 @@ class SomniMemory:
             self._removed = [*self._removed, *kinds]
         return text
 
+    def _mask_operation(self, operation, insisted=False):
+        """A dream operation with its secrets masked, except in a claim the user insisted on: a pass that corrects or
+        merges such a claim may carry over what it says."""
+        removed = self._removed
+        masked = _privacy_module().mask_operation(operation, self._mask)
+        if masked == operation:
+            return masked
+        if not insisted:
+            merged = operation.get("claim_ids")
+            parents = [operation.get("claim_id"), *(merged if isinstance(merged, list) else [])]
+            texts = [claim["text"] for p in parents if isinstance(p, str) and (claim := self.claims.get(p)) and claim.get("insisted")]
+            mask = _privacy_module().mask
+            if not texts or any(mask(operation[key], allowed=texts)[1] for key in ("text", "gist")
+                                if isinstance(operation.get(key), str)):
+                return masked
+        self._removed = removed  # it was kept, so there is nothing to report
+        return {**masked, **{key: operation[key] for key in ("text", "gist") if key in operation}}
+
     def removed_secrets(self):
         """{kind: how many} masked since this was last called."""
         removed, self._removed = self._removed, ()
@@ -2147,16 +2177,18 @@ class SomniMemory:
         reviewed = self.dreams[-1]["transcript_count"] if self.dreams else 0
         return [r for r in self.transcript[reviewed:] if r["source"] == "outcome"]
 
-    def add_note(self, text, status, evidence, salience=3, links=None, *, gist=None, standing=False):
+    def add_note(self, text, status, evidence, salience=3, links=None, *, gist=None, standing=False, insisted=False):
+        """Save a claim during a session. ``insisted``: the user was told it is sensitive, off limits or a secret, and
+        said to remember it anyway. It is then saved as worded, as an ordinary cited claim that says so."""
         with self._locked():
             self._load_locked()
             if self.state["phase"] != "open":
                 raise MemoryError("agent notes require an open subject session")
-            masked = _privacy_module().mask_operation({"text": text, "gist": gist, "evidence": evidence}, self._mask)
-            text, gist, evidence = masked["text"], masked["gist"], masked["evidence"]
-            return self._append_claim(text, status, evidence, salience, links or [], None, gist=gist, standing=standing)
+            note = self._mask_operation({"text": text, "gist": gist, "evidence": evidence}, insisted)
+            return self._append_claim(note["text"], status, note["evidence"], salience, links or [], None, gist=note["gist"],
+                                      standing=standing, insisted=insisted)
 
-    def _append_claim(self, text, status, evidence, salience, links, replaces, *, gist=None, standing=False):
+    def _append_claim(self, text, status, evidence, salience, links, replaces, *, gist=None, standing=False, insisted=False):
         _require_claim_capacity(len(self.claims), self._limit("max_claims"))
         claim_id = f"n{self.state['next_claim']:06d}"
         claim = {"id": claim_id, "text": text, "status": status, "salience": salience,
@@ -2172,20 +2204,22 @@ class SomniMemory:
         self._validate_claim(claim, self._records_by_id, self.claims)
         self._check_cited_images(claim["evidence"])
         event = {"schema": SCHEMA, "seq": self.state["note_events"] + 1, "op": "add", "claim": claim,
-                 "at": _stamp(_now()), "prev_sha256": self.state["notes_head"], **_salt()}
+                 "at": _stamp(_now()), "prev_sha256": self.state["notes_head"], **_salt(),
+                 **({"insisted": True} if insisted else {})}
         self._commit_logs({"notes.jsonl": [_encode_log_record(event)]}, {
             **self.state, "note_events": event["seq"], "notes_head": sha(event),
             "next_claim": self.state["next_claim"] + 1,
         })
         self.note_log.append(event)
-        self.claims[claim_id] = {**claim, "state": "active", "created_at": event["at"]}
+        self.claims[claim_id] = {**claim, "state": "active", "created_at": event["at"],
+                                 **self._insisted(claim, self.claims, bool(insisted))}
         if replaces is not None:
             self._supersede(self.claims, claim)
         return claim_id
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
               snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
-              redreamed=()):
+              redreamed=(), insisted=()):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2207,7 +2241,8 @@ class SomniMemory:
         ``lenient_images`` keeps a citation's {ref} when only its image digest is wrong or unviewed,
         downgrading a verified claim that is left without proof; the pass lists each downgrade.
 
-        ``redreamed`` lists records an earlier pass skipped for privacy that this one looked at again.
+        ``redreamed`` lists records an earlier pass skipped for privacy that this one looked at again. ``insisted`` lists
+        those of them whose detail the user said to keep whatever the settings say, or is True for a note they insisted on.
         """
         if not isinstance(proposal, dict) or proposal.get("schema") != SCHEMA or set(proposal) != {"schema", "operations"}:
             raise MemoryError(f'a dream proposal is exactly {{"schema": {SCHEMA}, "operations": [...]}}; '
@@ -2218,7 +2253,8 @@ class SomniMemory:
             got = f"this one has {len(operations)}" if isinstance(operations, list) else f"got {type(operations).__name__}"
             raise MemoryError(f"a dream proposal takes {minimum}-{MAX_DREAM_OPERATIONS} operations; {got}. "
                               "Keep the most useful ones")
-        operations = [_privacy_module().mask_operation(operation, self._mask) for operation in operations]
+        self.load()
+        operations = [self._mask_operation(operation, insisted is True) for operation in operations]
         proposal = {**proposal, "operations": operations}
         usage = _usage(usage)
         proposal_bytes = canonical(proposal).encode("utf-8")
@@ -2258,6 +2294,8 @@ class SomniMemory:
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
                                author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
                                backlog=backlog, redreamed=redreamed,
+                               insisted={body["id"] for op, body in prepared if op == "add" and (insisted is True or any(
+                                   item["ref"] in insisted for item in body["evidence"]))},
                                downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             self._load_locked(force=True)
             if forget:
@@ -2483,7 +2521,7 @@ class SomniMemory:
             if op != "merge":
                 _require_viewed_images(evidence, viewed_images)
             prepared.append(("add", claim))
-            simulated[claim_id] = {**claim, "state": "active"}
+            simulated[claim_id] = {**claim, "state": "active", **self._insisted(claim, simulated)}
             if replaces:
                 self._supersede(simulated, claim)
             next_claim += 1
@@ -2500,6 +2538,8 @@ class SomniMemory:
                 raise MemoryError("retraction targets an invalid or non-active claim")
             if not isinstance(operation["reason"], str) or not operation["reason"].strip():
                 raise MemoryError("retraction needs a reason")
+            if simulated[claim_id].get("insisted") and operation["reason"].strip().lower().startswith("privacy"):
+                raise MemoryError(f"the user insisted on keeping {claim_id}: privacy is no reason to retract it")
             evidence = self._validate_evidence(operation["evidence"], self._records_by_id)
             self._check_cited_images(evidence)
             _require_viewed_images(evidence, viewed_images)
@@ -2510,12 +2550,13 @@ class SomniMemory:
         return next_claim
 
     def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
-                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=()):
-        """Commit one pass. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
+                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=()):
+        """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
         words = [body for op, body in prepared if op == "action"]
         known = {(ref, kind) for ref, skip in self.skips().items() for kind in skip["kinds"]}
+        kept = self._insisted_refs()  # the user has already been told, and answered
         skipped = []
         for op, body in prepared:
             if op == "skip" and body not in skipped:
@@ -2539,7 +2580,8 @@ class SomniMemory:
         for op, body in prepared:
             note_seq += 1
             event = {"schema": SCHEMA, "seq": note_seq, "op": op, "at": at,
-                     "prev_sha256": notes_head, **_salt(), **({"claim": body} if op == "add" else body)}
+                     "prev_sha256": notes_head, **_salt(), **({"claim": body} if op == "add" else body),
+                     **({"insisted": True} if op == "add" and body["id"] in insisted else {})}
             note_events.append(event)
             notes_head = sha(event)
         pass_number = self.state["dream_count"] + 1
@@ -2572,7 +2614,8 @@ class SomniMemory:
         if skipped:
             dream["skipped"] = skipped  # sensitive details left out: the record and the kind, never the detail
             dream["operation_count"] += len(skipped)
-            if news := sorted({body["kind"] for body in skipped if (body["ref"], body["kind"]) not in known}):
+            if news := sorted({body["kind"] for body in skipped if (body["ref"], body["kind"]) not in known
+                               and body["ref"] not in kept}):
                 dream["skipped_new"] = news  # what the user hasn't been told about yet
         if redreamed:
             dream["redreamed"] = sorted(redreamed)
@@ -2687,6 +2730,7 @@ class SomniMemory:
         return [{"id": claim["id"], "text": claim["text"], "status": claim["status"],
                  "refs": [item["ref"] for item in claim["evidence"]], "strength": self.strength(claim, now),
                  **({"standing": True} if claim.get("standing") else {}),
+                 **({"insisted": True} if claim.get("insisted") else {}),
                  **({"history": history} if (history := self.history(claim)) else {})}
                 for claim in standing + hits]
 
@@ -3801,14 +3845,15 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                   **({"standing": True} if args.get("standing") else {})}
             if personal is None:
                 raise MemoryError("personal memory is off in this session; save the note without scope")
-            _, layered = _dream_layered(memory, personal, {"schema": 1, "operations": [op]}, project_pass=False)
+            _, layered = _dream_layered(memory, personal, {"schema": 1, "operations": [op]}, project_pass=False,
+                                        insisted=args.get("insisted") is True or ())
             if layered["rejected"] or not layered["personal"]:
                 raise MemoryError(layered["rejected"][0]["reason"] if layered["rejected"] else "personal note not saved")
             return PERSONAL + layered["personal"]["added_ids"][0]
         if args.get("scope") not in (None, "project"):
             raise MemoryError('scope is "personal" or "project"')
         return memory.add_note(args["text"], args["status"], args["evidence"], args["salience"], gist=args.get("gist"),
-                               standing=args.get("standing", False))
+                               standing=args.get("standing", False), insisted=args.get("insisted") is True)
     elif method == "dream":
         proposal = args["proposal_json"]
         if not isinstance(proposal, str) or len(proposal.encode()) > MAX_INPUT_BYTES:
@@ -3834,7 +3879,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
                                         **({"shown": shown.ever} if shown else {}),
-                                        **({"redreamed": _redreamed(memory, args["redreamed"])} if args.get("redreamed") else {}),
+                                        **({"redreamed": _redreamed(memory, args["redreamed"]),
+                                            "insisted": _redreamed(memory, args.get("once") or [])} if args.get("redreamed") else {}),
                                         **({"backlog": True} if through is not None else {}))
         memory.clear_dream_cache()
         summary = {**dream, **_dream_summary(dream)}
@@ -3952,6 +3998,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
     elif method == "privacy":
         P = _privacy_module()
         return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
+    elif method == "secrets_in":  # what a note would have masked, so the session can ask the user first
+        return sorted({kind for text in args.get("texts", []) if isinstance(text, str) for kind in _privacy_module().mask(text)[1]})
     elif method == "privacy_review":
         return memory.load().privacy_review()
     elif method == "privacy_answer":  # the user answered /somni-doctor privacy; their settings may have changed
@@ -4313,7 +4361,9 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
                 skips = [{**op, "ref": copies[op["ref"]]} for _, op in project_ops if isinstance(op, dict)
                          and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
                 skips = skips[:MAX_DREAM_OPERATIONS - len(prepared)]
+                insisted = options.get("insisted", ())
                 personal_pass = personal.dream({"schema": 1, "operations": [*(op for _, op in prepared), *skips]}, partial=True,
+                                               insisted=insisted if insisted is True else [copies[r] for r in insisted if r in copies],
                                                viewed_images=options.get("viewed_images"))
                 rejected += [{"index": prepared[r["index"]][0], "reason": f"personal: {r['reason']}"}
                              for r in personal_pass.get("rejected", []) if r["index"] < len(prepared)]
