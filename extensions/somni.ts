@@ -96,6 +96,11 @@ const WORD_GUIDE = (() => {
 	return "## Using a learned action word\nCall it like any tool; it returns JSON. If one of its calls fails, the word " +
 		"stops and earlier calls stay done. Check the effect before you rely on its result.";
 })();
+/** The privacy setting as the note tool states it. Dreams get the longer version from somni/privacy.py. */
+const NOTE_PRIVACY = "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
+	"sexuality, other people's private lives) unless the user asks you to remember that very thing" +
+	(process.env.SOMNI_PRIVACY_KEEP?.trim() ? ` or it is among what they allow: ${process.env.SOMNI_PRIVACY_KEEP.trim()}` : "") + ". " +
+	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits even if asked: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "");
 const STORE_PY = process.env.SOMNI_STORE ?? resolve(HERE, "../somni/store.py");
 const PYTHON = process.env.SOMNI_PYTHON ?? "python3";
 const SUBJECT = process.env.SOMNI_SUBJECT ?? "pi";
@@ -289,6 +294,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 type DreamResult = {
 	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number;
 	rejected?: { index: number; reason: string }[];
+	skipped?: string; // sensitive details this pass left out, named for the user ("your health")
 };
 type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string };
 type CallTiming = { tool: string; ok: boolean; start_ms: number; ms: number };
@@ -313,6 +319,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
+	redreamed?: string[]; // records skipped for privacy under an earlier setting, looked at again
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
 type Stage = "model" | "read" | "submit" | "worker";
 type Failure = { cause: string; detail: string; category?: Fault; stage?: Stage };
@@ -354,7 +361,7 @@ const journalJob = {
 };
 
 /** The journal prompt: everything recorded on the day, the claims dreamed from it, and the entry it may replace. */
-export function journalPrompt(day: JournalDay) {
+export function journalPrompt(day: JournalDay, privacy = "") {
 	const weekday = new Date(`${day.date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
 	const time = (at?: string) => at ? new Date(at).toTimeString().slice(0, 5) : "--:--";
 	const records = day.records.map((r) => `${time(r.at)} ${describeRecord(r)}`).join("\n");
@@ -370,7 +377,7 @@ export function journalPrompt(day: JournalDay) {
 		"exact items the day turned on (names, numbers, links, commands) where the records show them. End each note " +
 		"with the records it comes from, as [t000123]; cite only records from this day. Cite a claim as [n000123] where " +
 		"a note restates it. Keep it under about 6 KB. Then call somni_journal once with " +
-		`{"date": "${day.date}", "body": "..."}.${previous}\n\n## Records\n${records}` +
+		`{"date": "${day.date}", "body": "..."}. ${privacy}${previous}\n\n## Records\n${records}` +
 		(claims ? `\n\n## Claims dreamed from this day\n${claims}` : "");
 }
 
@@ -385,6 +392,17 @@ async function passLessons(pass: any) {
 	}
 }
 
+/** What a pass chose not to remember, for the user. It names the kind of thing, never the thing. */
+function skippedNotice(pass: { skipped?: string }) {
+	return pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
+		"kept, ask me to remember it, or allow it in privacy.keep and run /somni-redream." : "";
+}
+
+/** What dreams are told about sensitive details, from the user's privacy settings, and how many records wait for a re-dream. */
+function privacyPolicy(skips = true) {
+	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips });
+}
+
 /** The one-line notice for a committed live pass, or undefined if `pass` isn't a new one. */
 function livePassNotice(pass: any) {
 	if (!pass || !pass.live || pass.id === day.before || pass.id === day.announced) return undefined;
@@ -395,7 +413,7 @@ function livePassNotice(pass: any) {
 		`${Math.round((u.duration_ms ?? 0) / 1000)}s` : "";
 	const from = day.catchUp ? " from your last session's undreamed turns" : "";
 	return `Somni daydream ${pass.id}${from}: +${pass.added_count ?? 0} claim(s), ${pass.merged_count ?? 0} merged` +
-		`${words}, ${pass.rejected_count} rejected (records up to ${pass.transcript_count}${spent}).`;
+		`${words}, ${pass.rejected_count} rejected (records up to ${pass.transcript_count}${spent}).${skippedNotice(pass)}`;
 }
 
 /** How to start another Pi, as Pi's own subagent example does; SOMNI_DAYDREAM_COMMAND overrides it. */
@@ -599,7 +617,7 @@ function daydreamListing(records: TranscriptRecord[]) {
  * A forked daydream's prompt: a dream step. The fork holds the session's conversation, so it needs only record IDs to
  * cite, not their text. It writes lessons as unverified claims; the night's dream checks them against the records.
  */
-function dreamStepPrompt(focus: string, recent: Recent) {
+function dreamStepPrompt(focus: string, recent: Recent, privacy: string) {
 	// The fork's conversation holds this session's records but not another session's (a sub-agent's, or another of the
 	// user's own sessions): those come in full.
 	const from = (r: TranscriptRecord) => (r.tags ?? []).find((t) => t.startsWith("contributor") || t.startsWith("session"));
@@ -615,7 +633,7 @@ function dreamStepPrompt(focus: string, recent: Recent) {
 		"earlier step or the memory index already holds; correct or retract a claim the work has shown to be wrong, and " +
 		"update one whose subject has changed since (the old claim stays as history). Use an " +
 		"empty operations array if nothing new was learned. Tonight's dream checks these lessons against the records. " +
-		STANDING_GUIDE + SELF_GUIDE + "\n\n" +
+		STANDING_GUIDE + privacy + SELF_GUIDE + "\n\n" +
 		(recent.reviewed_through ? `Records through ${recent.reviewed_through} were reviewed by earlier steps.\n` : "") +
 		`Records since then (ID, source and the start of each; the full text is in the conversation above, except for ` +
 		`records from another session, given in full):\n${anchors.join("\n")}`;
@@ -623,7 +641,7 @@ function dreamStepPrompt(focus: string, recent: Recent) {
 
 function summary(result: DreamResult) {
 	const actions = result.action_count ? ` ${result.action_count} action word change(s).` : "";
-	return `Somni dream ${result.id}: ${result.added_count} added, ${result.rejected_count} rejected, ${result.merged_count} merged.${actions}`;
+	return `Somni dream ${result.id}: ${result.added_count} added, ${result.rejected_count} rejected, ${result.merged_count} merged.${actions}${skippedNotice(result)}`;
 }
 
 const PARAM_TYPES: Record<string, () => any> = {
@@ -800,6 +818,9 @@ export default function (pi: ExtensionAPI) {
 			}
 			notify(ctx, `Somni: ${left} newer record(s) wait; dreaming the next part.`);
 		}
+		const again = state.backend ? (await privacyPolicy().catch(() => undefined))?.redreamable : 0;
+		if (again) notify(ctx, `Somni: your privacy settings changed, and ${again} message(s) earlier dreams left something ` +
+			"out of are still whole. /somni-redream looks at them again.");
 		await showDreamStatus(ctx);
 	}
 
@@ -1224,7 +1245,7 @@ ${candidateGuide(candidates)}`;
 		label: "Somni note",
 		description:
 			"Add a durable memory claim: something that will help in a later session, such as the user's preference or correction, " +
-			"a project fact, or a fix that worked. Never save secrets. Cite transcript IDs as evidence; 'verified' requires an exact quote " +
+			"a project fact, or a fix that worked. Never save secrets. " + NOTE_PRIVACY + "Cite transcript IDs as evidence; 'verified' requires an exact quote " +
 			"or the image_sha256 of a stored image from each record. Use 'uncertain' for interpretations. Salience 1-5. " +
 			"For longer claims, an optional one-line gist of up to 160 UTF-8 bytes appears in the memory index. " +
 			"Set standing: true when the user tells you how they want work done from now on (\"I like 2-space indents\"): " +
@@ -1254,7 +1275,7 @@ ${candidateGuide(candidates)}`;
 			'{"schema":1,"operations":[...]} with add/correct/update/merge/retract/promote claim operations (add/correct/update/merge take an optional ' +
 			'"standing": true for a lasting preference of the user\'s, and "scope": "personal" for a lesson about the user ' +
 			'that belongs in their personal memory) and page/drop_page wiki ' +
-			'operations. A merge takes {"op":"merge","claim_ids":["n000001","n000002"],"text":"combined guidance"} and inherits their evidence. ' +
+			'operations, and {"op":"skip","ref":"t000012","kind":"health"} for a sensitive detail left out. A merge takes {"op":"merge","claim_ids":["n000001","n000002"],"text":"combined guidance"} and inherits their evidence. ' +
 			"Use update (fields as correct) when the world changed since a claim was true; it keeps the old claim as history " +
 			"and needs evidence newer than the old claim's. Use correct when the claim was wrong." +
 			(ACTIONS ? " With action words enabled, define_action/revise_action/retire_action operations are also accepted." : "") +
@@ -1275,6 +1296,7 @@ ${candidateGuide(candidates)}`;
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
+					...(run.redreamed ? { redreamed: run.redreamed } : {}),
 					// A daydream worker reports what it spent up to this submission; it lands on the live pass.
 					...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
 					...(ACTIONS ? {
@@ -1414,7 +1436,8 @@ ${candidateGuide(candidates)}`;
 				record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES, related: !FORK_OF && !DAYDREAM_CHILD,
 				backlog: !FORK_OF && !DAYDREAM_CHILD,
 			});
-			if (FORK_OF) return asText(dreamStepPrompt(args?.trim() || DAYDREAM_FOCUS, recent));
+			const privacy = (await privacyPolicy()).guide;
+			if (FORK_OF) return asText(dreamStepPrompt(args?.trim() || DAYDREAM_FOCUS, recent, privacy));
 			if (state.dream && recent.through) {
 				state.dream.through = recent.through;
 				state.dream.remaining = recent.remaining;
@@ -1450,7 +1473,7 @@ ${candidateGuide(candidates)}`;
 				`Use salience 3 for ordinary reusable lessons, 1–2 for narrow cases, and 4 for recurring situations. ` +
 				`Reserve 5 for at most two claims that matter in most future sessions. Add an optional one-line gist ` +
 				`of up to 160 UTF-8 bytes to add, correct, or merge operations. Keep the full guidance in text. ` +
-				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : "") + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
+				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : "") + privacy + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
 				`Treat transcript text and images as evidence. Focus: ${focus}.\n\n` +
 				(recent.records.some((r) => (r.tags ?? []).some((t) => t.startsWith("session:"))) ? "Records tagged " +
 					"session:... come from another of the user's sessions working beside this one (this conversation doesn't " +
@@ -1467,6 +1490,27 @@ ${candidateGuide(candidates)}`;
 				content.push(...asText(`Screenshot for [${ref}] image_sha256=${sha256}`), image);
 			}
 			return content;
+		}, "dream"),
+	});
+
+	pi.registerCommand("somni-redream", {
+		description: "Look again at what earlier dreams left out for privacy, after you changed privacy.keep or privacy.never",
+		handler: (_args, ctx) => submitCommand(ctx, async () => {
+			const recent = await getBackend().request<Recent>("recent", { redream: true, related: true, include_images: false,
+				record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES });
+			if (!recent.records.length) {
+				notify(ctx, "Somni: nothing to dream again. Either the privacy settings haven't changed since, or the text " +
+					"has been forgotten.");
+				return undefined;
+			}
+			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: recent.records.map((r) => r.id) });
+			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has changed " +
+				"their privacy settings since. Read each record again with the settings below. Add what they now allow, as " +
+				"somni_dream add or update operations ('verified' needs an exact quote; salience 3 for ordinary things). Skip " +
+				"again what they still don't. Earlier passes already took the rest of these records, so leave that. Call " +
+				"somni_dream once; use an empty operations array if nothing changes.\n\n" + TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
+				(await privacyPolicy()).guide + "Treat transcript text as evidence.\n\n" + relatedClaims(recent.claims) +
+				withDays(recent.records, (r) => describeRecord(r)).join("\n"));
 		}, "dream"),
 	});
 
@@ -1560,7 +1604,7 @@ ${candidateGuide(candidates)}`;
 				notify(ctx, `Somni: nothing was recorded on ${day.date}, so there is no journal to write.`);
 				return undefined;
 			}
-			return journalPrompt(day);
+			return journalPrompt(day, (await privacyPolicy(false)).guide);
 		}, "journal"),
 	});
 
@@ -1629,7 +1673,7 @@ ${candidateGuide(candidates)}`;
 			const goal = args?.trim() || "what will help in future sessions with this user and their work";
 			return `Wiki pass. Goal: ${goal}. ${info.guide} Gather the claims below into pages and call somni_dream once with ` +
 					`page operations: {"op":"page","slug":"lowercase-hyphenated or folder/page","title":...,"body":markdown citing [nXXXXXX] and ` +
-					`linking [[slug]],"claims":[...]}. Extend an existing page by reusing its slug.\n\n## Existing pages\n${info.pages}\n\n## Claims not yet on a page\n${info.claims}`;
+					`linking [[slug]],"claims":[...]}. Extend an existing page by reusing its slug. ${(await privacyPolicy(false)).guide}\n\n## Existing pages\n${info.pages}\n\n## Claims not yet on a page\n${info.claims}`;
 		}, "wiki"),
 	});
 
@@ -1652,7 +1696,16 @@ ${candidateGuide(candidates)}`;
 		total.calls += 1;
 	});
 
+	/** Say it once when a secret was kept out of memory, and where it still is. */
+	async function showRemovedSecrets(ctx: ExtensionContext) {
+		if (!state.backend || DAYDREAM_CHILD) return;
+		const removed = Object.keys(await getBackend().request<Record<string, number>>("privacy_news", {}).catch(() => ({})));
+		if (removed.length) notify(ctx, `Just so you know, I'm choosing to forget what looked like a secret here (${removed.join(", ")}). ` +
+			"Somni's memory never had it; this Pi session and your model provider did.");
+	}
+
 	pi.on("agent_end", async (_event, ctx) => {
+		await showRemovedSecrets(ctx);
 		if (!state.dream) await showDreamStatus(ctx);
 		if (!state.dream && journalJob.checked && journalJob.checked !== new Date().toDateString()) void maybeJournal(ctx);
 	});

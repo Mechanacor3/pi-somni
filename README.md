@@ -56,6 +56,7 @@ with what is most relevant. The design follows Anthropic's essay
 | `/somni-wiki [goal]` | Gather claims into linked wiki pages |
 | `/somni-journal [day]` | Write the day's journal: notes about one day from its whole transcript |
 | `/somni-share <topic>` | Draft a skill for other people from what memory learned about a topic, with its evidence |
+| `/somni-redream` | After you change your [privacy](docs/privacy.md) settings: look again at what dreams left out |
 | `/somni-doctor [all]` | Check settings, the store and features offline, without a model call |
 
 | Tool | Purpose |
@@ -78,6 +79,8 @@ worth a note. `somni-action-words` covers action words. Pi lists a skill only wh
   `/somni-doctor` reports problems with their file and line.
 - **[Dreams and the wiki](docs/dreams.md).** Budgets, gists, image evidence, merges, failed and interrupted dreams,
   and how the index is ranked.
+- **[Privacy](docs/privacy.md).** Secrets such as API keys are masked before they are written. Sensitive details (health,
+  money, ID numbers and the like) are left out unless you allow them, and Somni tells you when it does that.
 - **[The daily journal](docs/journal.md).** One note per day, written from that day's whole transcript: what you
   worked on, decided, and left open, each note citing its records. Days Pi closed on get theirs in the background.
 - **[Memory over time](docs/memory-over-time.md).** Dated records; a fact that changed is kept as history (`update`)

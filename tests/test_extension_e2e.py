@@ -495,6 +495,42 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertTrue(any(f"{total - 4} record(s) still wait for a dream" in m for m in shown), shown)
         self.assertRegex(status()[-1], r"somni: last dream \d+ turns? and under a day ago")
 
+    def test_a_sensitive_detail_is_left_out_announced_and_dreamed_again_once_allowed(self):
+        self.pi.close()
+        key = "sk-" + "proj-" + "a1B2c3D4e5F6g7H8i9J0"
+        submit = lambda *ops: [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]]  # noqa: E731
+        self.upstream.script = plan_script({
+            "Lunch on Friday": [],
+            "Dream pass.": submit({"op": "skip", "ref": "t000001", "kind": "health"}),
+            "Dream pass over records": submit({"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
+                                               "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}),
+        })
+        notices = lambda: " ".join(e.get("message", "") for e in self.pi.events if e.get("method") == "notify")  # noqa: E731
+        store = self.work / ".pi" / "somni"
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port)
+        self.pi.prompt(f"Lunch on Friday: I'm allergic to peanuts. Book it with {key}")
+        self.assertEqual(notices().count("looked like a secret here (API key)"), 1)
+        self.assertNotIn(key, (store / "somni-v1" / "transcript.jsonl").read_text())
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        sent = json.dumps(self.upstream.requests[-1]["messages"])
+        self.assertIn("Privacy: don't write a sensitive detail", sent)
+        self.assertIn("I'm choosing to forget what you said about your health", json.dumps(self.pi.events))
+        self.assertEqual(SomniMemory(store, "pi").load().claims, {})
+        self.pi.prompt("/somni-redream")
+        self.pi.read(lambda r: r.get("method") == "notify" and "nothing to dream again" in r.get("message", ""))
+        self.pi.close()
+
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_KEEP": "allergies"})
+        self.pi.prompt("/somni-redream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
+        self.assertIn("fine to keep, so keep it: allergies.", sent)
+        memory = SomniMemory(store, "pi").load()
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
+        self.assertEqual((memory.dreams[-1]["redreamed"], memory.skips()), (["t000001"], {}))
+        self.assertNotIn("still whole", notices())
+
     def test_the_dream_after_a_merge_is_asked_to_settle_claims_both_copies_changed(self):
         from somni import merge as M
         from somni import snapshot as N

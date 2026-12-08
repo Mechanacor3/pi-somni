@@ -67,6 +67,9 @@ How to write one:
 - Salience 3 is an ordinary lesson. Use 4 for something that comes up often, and 1–2 for
   narrow cases.
 - Never save secrets, passwords, tokens or keys, even if the user shows you one.
+- Leave out sensitive details (health, the user's money, ID numbers, religion, politics, sexuality, other people's
+  private lives) unless the user asked you to remember that very thing or allows it in `privacy.keep`. Never change the
+  privacy settings yourself.
 
 When the user says "remember this", save the note and tell them briefly what you saved. When
 they say a memory is wrong, save the correction as a note. Then suggest

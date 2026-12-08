@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 
+from .privacy import guide as privacy_guide
 from .store import SomniError
 
 DEFAULT_FOCUS = ("durable lessons that would help in future, similar situations: rules the environment "
@@ -195,7 +196,7 @@ def dream_pass(memory, records, complete, *, focus=DEFAULT_FOCUS, max_ops=12, re
     """
     prompt = prompt_override or (f"Focus: {focus}.\n\n## Current claims\n{render_claims(memory)}\n\n"
                                  f"## Transcript window\n{render_records(records, memory=memory)}\n")
-    guide = TIME_GUIDE + "\n" + SELF_GUIDE + ("\n" + OUTCOME_GUIDE if any(r.get("source") == "outcome" for r in records) else "")
+    guide = TIME_GUIDE + "\n" + SELF_GUIDE + "\n" + privacy_guide() + ("\n" + OUTCOME_GUIDE if any(r.get("source") == "outcome" for r in records) else "")
     system = SYSTEM.replace("{max_ops}", str(max_ops)).replace("{time_guide}", guide)
     trace = {"window": [records[0]["id"], records[-1]["id"]] if records else None, "attempts": []}
     for attempt in range(retries + 1):

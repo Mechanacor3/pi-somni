@@ -74,7 +74,7 @@ SETTINGS = (
             default_text="none"),
     Setting("privacy.keep", "SOMNI_PRIVACY_KEEP", "text", "",
             "Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See "
-            "[Privacy](privacy.md). Read from your own file only, not from a project's",
+            "[Privacy](privacy.md)",
             default_text="nothing sensitive", own=True),
     Setting("privacy.never", "SOMNI_PRIVACY_NEVER", "text", "",
             "Things Somni must not remember even if asked, in your own words. A project's file can add to this list",
