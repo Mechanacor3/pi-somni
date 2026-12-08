@@ -22,20 +22,21 @@ MAX_REASON = 300
 SYSTEM = """You check an assistant's new memories before they are saved as verified. For each claim you see the records it \
 cites and, if it replaces a memory, that memory. Judge only whether these support the claim.
 
-Answer with one JSON object: {"checks": [{"claim": 1, "verdict": "full"}, {"claim": 2, "verdict": "partial", "reason": "..."}]}
-with one entry per claim.
-- "full": the records say it, or it plainly follows from them. Fair paraphrase, and taking USER to be the user, count as support.
+Answer with one JSON object: {"checks": [{"claim": 1, "verdict": "full"}, {"claim": 2, "verdict": "partial", "part": "at 10", \
+"reason": "..."}]} with one entry per claim.
+- "full": whoever said or wrote these records, shown the claim, would say "yes, that's what I said". Fair paraphrase, and taking USER to \
+be the user, count as support.
   - Read the records together. Facts arrive in pieces, and people don't repeat what they said before: a later record about the same \
-thing fills in what an earlier one left open, and the earlier one holds until something changes it. A claim that joins the pieces is \
-supported. Pieces about different things don't join.
+thing fills in what an earlier one left open, and the earlier one holds until something changes it. Don't ask for one record that \
+says it all. Pieces about different things don't join.
   - What a verified memory says that the claim replaces counts like a record, as far as the new records leave it standing. The claim \
 may also say what was true, or believed, before.
   - The date beside a record is the day it was said. Words like "now", "tomorrow" and "this week" count from that day, so a claim \
 that names the day, week or month they point to is supported.
   - A claim may say less than the records, or say it more loosely. Judge what it says, not what it leaves open: don't ask for a \
-unit, an exact day or a detail that the claim doesn't give.
-- "partial": some part of the claim isn't in the records: a name, number, date, cause, condition, or a scope wider than what \
-was said ("always", "every project"). Name the part that isn't supported.
+unit, a year, an exact day or a detail that the claim doesn't give.
+- "partial": some part of the claim is new: a name, number, date, cause, condition, or a scope wider than what was said ("always", \
+"every project") that no record gives. "part" is that part, copied word for word from the claim.
 - "conflicting": the records contradict each other about it, or the claim contradicts a current memory shown with it. Say which \
 memory, which of the two the sources favour and why: newer, first-hand, or the user's own words beat older or second-hand ones, \
 and repetition counts only when it comes from separate sources. If nothing favours either, say that. Two memories about \
@@ -130,7 +131,13 @@ def question(store, personal, operations, rivals, sources, known=()):
     return {"numbers": numbers, "prompt": "\n\n".join(parts), "images": images}
 
 
-def answers(reply, numbers):
+def _about(part, text):
+    """Whether a doubt is about something the claim says. A checker also asks for what a claim leaves open (a year, a unit)."""
+    words = re.findall(r"\w+", part.lower())
+    return not words or sum(word in re.findall(r"\w+", text.lower()) for word in words) * 2 >= len(words)
+
+
+def answers(reply, numbers, operations):
     """{operation index: {"verdict", "reason"?}} from the checker's reply. What it left out or garbled is not_checked."""
     found = {}
     match = re.search(r"\{.*\}", reply or "", re.S)
@@ -142,6 +149,8 @@ def answers(reply, numbers):
         number = entry.get("claim") if isinstance(entry, dict) else None
         if type(number) is not int or number not in numbers or entry.get("verdict") not in VERDICTS[:3]:
             continue
+        if entry["verdict"] == "partial" and not _about(str(entry.get("part") or ""), operations[numbers[number]]["text"]):
+            entry = {"verdict": "full"}
         reason = " ".join(str(entry.get("reason") or "").split())[:MAX_REASON]
         found[numbers[number]] = {"verdict": entry["verdict"], **({"reason": reason} if reason and entry["verdict"] != "full" else {})}
     return {index: found.get(index, {"verdict": "not_checked"}) for index in numbers.values()}

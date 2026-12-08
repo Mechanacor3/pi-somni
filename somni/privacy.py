@@ -68,8 +68,8 @@ def guide(env=None, skips=True, strict=False):
     keep, never = policy(env)
     keep = "" if strict else keep
     covers = "; ".join(text for text, _ in KINDS.values() if text)
-    return ("Privacy: what the user says about themselves, their habits, team, tools and plans is worth keeping, also when it "
-            "is personal or said in passing. Only these kinds of detail stay out of claims, gists, pages and journal notes: "
+    return ("Privacy: what the user says about themselves, their habits, tools and plans, and about their team (who does, "
+            "decides or approves what), is worth keeping, also when it is personal or said in passing. Only these kinds of detail stay out of claims, gists, pages and journal notes: "
             f"{covers}. Numbers and names that belong to the work are not among them. "
             + (f"The user has allowed these, so keep them like any other fact, even where that list covers them: {keep}. " if keep else "")
             + SECRETS_GUIDE[secrets_mode(env)]

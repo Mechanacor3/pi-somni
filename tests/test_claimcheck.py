@@ -74,6 +74,12 @@ class ClaimCheck(unittest.TestCase):
         self.request("dream")  # a night that leaves it as it is
         self.assertEqual(self.memory.load().unchecked_claims(), [], "a doubt is raised once")
 
+    def test_a_doubt_about_something_the_claim_does_not_say_is_no_doubt(self):
+        for part, verdict in (("at 10", "partial"), ("to Friday, at 10", "partial"), ("the year 2026", "full"), ("", "partial")):
+            with self.subTest(part):
+                answer = json.dumps({"checks": [{"claim": 1, "verdict": "partial", "part": part, "reason": "r"}]})
+                self.assertEqual(C.answers(answer, {1: 0}, [MOVED])[0]["verdict"], verdict)
+
     def test_what_passed_is_not_asked_about_again_when_the_pass_is_rejected(self):
         bad = {**TEA, "text": "Coffee.", "evidence": [{"ref": "t000002", "quote": "coffee"}]}
         with self.assertRaisesRegex(S.MemoryError, "nothing committed"):

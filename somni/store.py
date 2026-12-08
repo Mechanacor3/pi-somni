@@ -4019,7 +4019,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                  allow_empty=True, viewed_images=viewed, actions=options, dry=True,
                                  snapshot=daydream if daydream is not None else live, lenient_images=args.get("lenient_images") is True)
                 return {"n": len(asked["numbers"]), "system": C.SYSTEM, "prompt": asked["prompt"], "images": asked["images"]}
-            checks = C.answers(args["claim_check"], asked["numbers"])
+            checks = C.answers(args["claim_check"], asked["numbers"], operations)
             checks = {i: {**v, **({"reason": memory._mask(v["reason"])} if "reason" in v else {})} for i, v in checks.items()}
             passed.update(C.key(operations[i]) for i, v in checks.items() if v["verdict"] == "full")
             checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
