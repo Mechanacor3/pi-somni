@@ -129,6 +129,9 @@ The other side can be a snapshot file or a store directory. What the merge does:
 | `conflict` | stops the merge with a list of those records, so you choose `wins` or `keep` for this merge. |
 | `keep` | gets its whole text back from the side that still has it, checked against the record's chain hash. A store that forgets will forget it again at a later night unless forgetting is off there (`SOMNI_FORGET_AFTER_DAYS=0`). |
 
+What a user [erased](privacy.md#erasing-something-for-good) with `somni amnesia` goes in every mode. It is erased here if the
+other side erased it, and the other side's memories that rest on something erased here stay out. The report counts both.
+
 **Dream before you merge.** It's like git asking for a clean working tree first. When both sides have dreamed, the
 copied records count as reviewed: their lessons came along as claims. If this store has records no dream has
 reviewed yet, the next dream reviews those and every copied record, which takes more passes. The report says so.

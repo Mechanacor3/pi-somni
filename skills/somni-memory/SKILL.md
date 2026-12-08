@@ -79,6 +79,9 @@ they say a memory is wrong, save the correction as a note. Then suggest
 memory was right but things have changed since ("we moved to the new branch"), note the new fact;
 the next dream updates the old note and keeps it as history.
 
+When they want something erased for good, not just corrected, say that only they can do that: close Pi and run
+`somni amnesia "<words>"` in a terminal. Don't run it for them.
+
 ## Dreams
 
 The user runs `/somni-dream` to turn recent sessions into notes, `/somni-wiki` to organize

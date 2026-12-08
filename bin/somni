@@ -15,6 +15,8 @@
                                                 build the search embeddings cache now; drop vectors nothing uses
     somni trace ID [ID ...] [--affected] [--width cited|likely|possible] [--json] [--personal | --store DIR] [--cwd DIR]
                                                 what a memory rests on, or (--affected) everything built on a record
+    somni amnesia [WORDS | ID ...] [--since DAY] [--until DAY] [--cwd DIR]
+                                                erase something from memory for good; asks you what goes (a terminal only)
     somni config template                       print a commented config file with every setting
     somni config show [--cwd DIR]               print every setting's value and where it came from
     somni config add privacy.keep TEXT          add to what Somni may keep (or privacy.never: must not)
@@ -212,6 +214,60 @@ def trace_command(argv):
     return 0
 
 
+def amnesia_command(argv):
+    import argparse
+    import os
+    from somni import amnesia as A
+    from somni import config as C
+    from somni import store as S
+    ap = argparse.ArgumentParser(prog="somni amnesia", description="Erase something from memory for good: the messages that say it, and "
+                                 "what was built on them. Shows what it found, and you tick what goes.")
+    ap.add_argument("what", nargs="*", metavar="WORDS or ID", help="what to look for, or IDs such as t000123 n000123 page:slug")
+    ap.add_argument("--since", metavar="DAY", help="from this day on (2026-01-31)")
+    ap.add_argument("--until", metavar="DAY", help="up to and including this day")
+    ap.add_argument("--cwd", default=os.getcwd(), help="the directory Pi starts in, which decides the store (default: here)")
+    ap.add_argument("--personal", action="store_true", help="only the personal memory (~/.somni)")
+    ap.add_argument("--store", help="the store directory (holding somni-v1/) instead of this directory's")
+    ap.add_argument("--subject", help="the store's subject, when --store names a store with another subject")
+    args = ap.parse_args(argv)
+    if not args.what and not args.since and not args.until:
+        ap.error("say what to erase: words, IDs, or days (--since, --until)")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        print("somni: amnesia erases memory for good, so a person has to run it, in a terminal", file=sys.stderr)
+        return 2
+    lease = slot = None
+    try:
+        settings = C.resolve(pathlib.Path(args.cwd).resolve(), dict(os.environ))
+        os.environ.update(settings["env"])
+        since, until = (A.check_day(day) if day else None for day in (args.since, args.until))
+        workspace, subject = store_location(args)
+        if not (workspace / S.STORE_DIR).is_dir():
+            raise S.MemoryError(f"no store at {workspace}")
+        memory, personal = S.SomniMemory(workspace, subject), None
+        path = settings["settings"]["personal.path"]["value"]
+        if not args.personal:
+            lease, slot = S._Lease(memory), S._SessionSlot(memory, "amnesia")
+            if not lease.acquire() or slot.others():
+                raise S.MemoryError("Pi is using this memory. Close it first: an open session still knows what you want erased, "
+                                    "and would write it down again")
+            if path not in ("none", ""):
+                home = pathlib.Path("~/.somni" if path == "auto" else path).expanduser()
+                personal = S._open_personal(home) if (home / S.STORE_DIR).is_dir() else None
+        A.converse(memory.load(), personal, " ".join(args.what), since=since, until=until)
+        return 0
+    except (EOFError, KeyboardInterrupt):
+        print("\nNothing was erased.")
+        return 1
+    except (S.MemoryError, A.AmnesiaError, C.ConfigError, OSError) as exc:
+        print(f"somni: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if slot is not None:
+            slot.close()
+        if lease is not None:
+            lease.close()
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -230,6 +286,8 @@ def main(argv):
         return trace_command(rest)
     if command == "embed":
         return embed_command(rest)
+    if command == "amnesia":
+        return amnesia_command(rest)
     if command == "config":
         from somni import config
         if rest[:1] == ["show"]:

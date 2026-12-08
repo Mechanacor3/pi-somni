@@ -17,6 +17,10 @@ the way git's does, on Somni's own hash chains rather than with git:
 - **One pass.** Imported records, claim changes and a pass entry (author "merge") that says what came from where are
   one atomic commit. Merging the same fork again later brings only what is new since.
 
+- **Erased by the user** (amnesia.py) always wins, whatever ``forgetting`` says: what either side erased is erased here too, and a claim
+  of the other side that rests on something erased here stays out. Erasing rewrites a store's hashes, so with such a
+  store the shared start is found by what the entries say.
+
 Dream before you merge, as git wants a clean working tree: records no dream has reviewed on either side are left for
 the next dream here, which then reviews the imported ones again. Wiki pages and action words aren't merged yet; the
 report counts them.
@@ -43,13 +47,82 @@ def _S():
     return store
 
 
-def _prefix(ours, theirs, key):
+def _prefix(ours, theirs, key, same=None):
     n = 0
     for a, b in zip(ours, theirs):
-        if key(a) != key(b):
+        if not (same(a, b) if same else key(a) == key(b)):
             break
         n += 1
     return n
+
+
+def _rewritten(ours, theirs):
+    """(same record?, same event?) for stores one of which amnesia rewrote; (None, None) when their hashes still compare."""
+    from somni import amnesia as A
+    return (A.same_record, A.same_event) if A.rewritten(ours) or A.rewritten(theirs) else (None, None)
+
+
+def _known_records(ours):
+    """{hash, or soft key, of a fork's record: its copy here}."""
+    from somni import amnesia as A
+    out = {}
+    for r in ours.transcript:
+        if (r.get("imported") or {}).get("from") == ORIGIN:
+            out[r["imported"]["sha256"]] = r["id"]
+            out.setdefault(A.soft_key(r["imported"]["ref"], r.get("at")), r["id"])
+    return out
+
+
+def _known_copy(known, record, soft):
+    from somni import amnesia as A
+    return known.get(_S()._record_hash(record)) or (known.get(A.soft_key(record["id"], record.get("at"))) if soft else None)
+
+
+def _forks(theirs, k):
+    """How an earlier merge may have named this fork: by the hash of its first own record, or that record's soft key."""
+    from somni import amnesia as A
+    if len(theirs.transcript) <= k:
+        return []
+    first = theirs.transcript[k]
+    return [_S()._record_hash(first), A.soft_key(first["id"], first.get("at"))]
+
+
+def _earlier(ours, forks):
+    """(their claim ID: ours, the claims already settled) from earlier merges of this fork."""
+    claim_map, settled = {}, set()
+    for dream in ours.dreams:
+        merge = dream.get("merge") or {}
+        if merge.get("fork") and merge["fork"] in forks:
+            claim_map.update(merge.get("claim_map", {}))
+            settled.update(merge.get("settled", []))
+    return claim_map, settled
+
+
+def erased_there(ours, theirs):
+    """The IDs here of what the other side's user erased and this side still holds, with the pages that cite it."""
+    S = _S()
+    same_record, same_event = _rewritten(ours, theirs)
+    if same_record is None:
+        return []
+    k = _prefix(ours.transcript, theirs.transcript, S._record_hash, same_record)
+    nb = _prefix(ours.note_log, theirs.note_log, S.sha, same_event)
+    known = _known_records(ours)
+    out = set()
+    for index, record in enumerate(theirs.transcript):
+        if S._is_erased(record):
+            out.add(record["id"] if index < k else _known_copy(known, record, True))
+    shared = {e["claim"]["id"] for e in ours.note_log[:nb] if e["op"] == "add"}
+    claim_map, _ = _earlier(ours, _forks(theirs, k))
+    for cid, claim in theirs.claims.items():
+        if S._is_erased(claim):
+            out.add(cid if cid in shared else claim_map.get(cid))
+    out = {n for n in out if n and not S._is_erased(ours._records_by_id.get(n) or ours.claims[n])}
+    # A claim only this side has that cites what they erased rests on it too; so do the pages and days that cite either.
+    out |= {c["id"] for c in ours.claims.values() if c["id"] not in shared and not S._is_erased(c)
+            and out & {i["ref"] for i in c["evidence"]}}
+    pages = {f"page:{slug}" for slug, page in ours.pages.items() if out & set(page["claims"])}
+    days = {f"journal:{day}" for day, entry in ours.journal.items() if out & {*entry["records"], *entry["claims"]}}
+    return sorted(out | pages | days)
 
 
 def _successor(theirs, claim_id):
@@ -76,8 +149,9 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
     if ours.subject_id != theirs.subject_id:
         raise MergeError(f"the other store's subject is {theirs.subject_id!r}, this one's {ours.subject_id!r}: "
                          "one store holds one subject's memory")
-    k = _prefix(ours.transcript, theirs.transcript, S._record_hash)
-    nb = _prefix(ours.note_log, theirs.note_log, S.sha)
+    same_record, same_event = _rewritten(ours, theirs)
+    k = _prefix(ours.transcript, theirs.transcript, S._record_hash, same_record)
+    nb = _prefix(ours.note_log, theirs.note_log, S.sha, same_event)
     if not k and not nb and ours.transcript and theirs.transcript and not unrelated:
         raise MergeError("the two stores share no history: they didn't grow from one snapshot. Pass --unrelated to "
                          "merge them anyway (every record and claim of the other comes in as new)")
@@ -94,23 +168,22 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
                          "--forgetting wins (forget them here too) or --forgetting keep (take their whole text back)")
     to_forget = theirs_forgot if forgetting == "wins" else []
     # "keep" takes back what age made this side forget, not what it erased for privacy.
-    to_restore = [i for i in ours_forgot if not ours._is_blank(ours.transcript[i])] if forgetting == "keep" else []
+    to_restore = [i for i in ours_forgot if not ours._is_blank(ours.transcript[i])
+                  and S._record_hash(ours.transcript[i]) == S._record_hash(theirs.transcript[i])] if forgetting == "keep" else []
     report["forgetting_changes"] = {"forget": len(to_forget), "restore": len(to_restore)}
 
     # Earlier merges of this fork: which of its records and claims are already here.
-    fork = S._record_hash(theirs.transcript[k]) if len(theirs.transcript) > k else None
-    known_records = {r["imported"]["sha256"]: r["id"] for r in ours.transcript
-                     if (r.get("imported") or {}).get("from") == ORIGIN}
-    claim_map, settled = {}, set()
-    for dream in ours.dreams:
-        earlier = dream.get("merge") or {}
-        if earlier.get("fork") and earlier.get("fork") == fork:
-            claim_map.update(earlier.get("claim_map", {}))
-            settled.update(earlier.get("settled", []))
+    forks = _forks(theirs, k)
+    fork = forks[0] if forks else None
+    known_records = _known_records(ours)
+    claim_map, settled = _earlier(ours, forks)
+    erased = {n for n, entry in (*ours._records_by_id.items(), *ours.claims.items()) if S._is_erased(entry)}
+    left_out = []  # their claims that rest on something erased here
 
-    ours_dreams_prefix = _prefix(ours.dreams, theirs.dreams, S.sha)
+    ours_dreams_prefix = _prefix(ours.dreams, theirs.dreams, S.sha, same_event)
     ours_added_nothing = (len(ours.transcript) == k and len(ours.note_log) == nb and len(ours.dreams) == ours_dreams_prefix
-                          and len(ours.wiki_log) == _prefix(ours.wiki_log, theirs.wiki_log, S.sha))
+                          and (same_event is not None  # amnesia drops old page versions; a pass wrote every page
+                               or len(ours.wiki_log) == _prefix(ours.wiki_log, theirs.wiki_log, S.sha)))
     # Taking the other store whole must not undo what this side forgot (wins), or what it kept (keep).
     if ours_added_nothing and not (ours_forgot if forgetting == "wins" else theirs_forgot):
         report["result"] = "fast-forward"
@@ -124,8 +197,8 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
     reviewed_imports = 0
     for record in theirs.transcript[k:]:
         digest = S._record_hash(record)
-        if digest in known_records:
-            mapping[record["id"]] = known_records[digest]
+        if known_copy := _known_copy(known_records, record, same_record is not None):
+            mapping[record["id"]] = known_copy
             continue
         seq += 1
         copy = {key: value for key, value in record.items()
@@ -191,6 +264,13 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
                                   "detail": "a standing preference came in without standing: the limit is reached"})
         return fields
 
+    def rests_on_erased(claim):
+        """Whether their claim, or one it merged or replaced, rests on something erased here."""
+        if any(ref(item["ref"]) in erased for item in claim["evidence"]):
+            return True
+        parents = [*claim.get("merged_from", ()), *([claim["replaces"]] if claim.get("replaces") else [])]
+        return any(known.get(p) in erased or rests_on_erased(theirs.claims[p]) for p in parents)
+
     def add(op):
         nonlocal next_id
         operations.append(op)
@@ -220,6 +300,9 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
             chain.append(theirs.claims[chain[-1]]["superseded_by"])
         taken.update(chain)
         new_settled += chain
+        if our_id in erased or (erased and successor is not None and rests_on_erased(theirs.claims[successor])):
+            left_out += [successor] if successor is not None else []
+            continue
         if mine["state"] == before:  # only they changed it: take their change
             if successor is not None:
                 fields = claim_fields(theirs.claims[successor], links_to)
@@ -248,6 +331,9 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
         claim = theirs.claims[their_id]
         if their_id in known or their_id in taken or their_id in new_map or claim["state"] != "active":
             continue
+        if erased and rests_on_erased(claim):
+            left_out.append(their_id)
+            continue
         new = add({"op": "add", **claim_fields(claim, links_to)})
         new_map[their_id] = links_to[their_id] = new
 
@@ -262,6 +348,9 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
         counts[op["op"]] = counts.get(op["op"], 0) + 1
     report["claims"] = counts
     report["conflicts"] = conflicts
+    if left_out:
+        report["left_out"] = {"claims": left_out, "why": "they rest on something erased here. Their new records came in as they are; "
+                                                         "if one says it again, run `somni amnesia` again"}
     their_pages = len(theirs.wiki_log) - _prefix(ours.wiki_log, theirs.wiki_log, S.sha)
     their_words = sum(len(d.get("actions", ())) for d in theirs.dreams[ours_dreams_prefix:])
     if their_pages or their_words:
@@ -378,10 +467,25 @@ def merge(workspace: pathlib.Path, subject: str, source: pathlib.Path, *, forget
             return {"from": label, "result": "fast-forward", **_fast_forward(workspace, theirs, scratch, label)}
         ours = S.SomniMemory(workspace, subject).load()
         report, details = plan(ours, theirs, forgetting=forgetting, unrelated=unrelated, label=label)
-        if dry_run or report["result"] == "up to date":
+        gone = erased_there(ours, theirs)
+        if gone and details is None:
+            report["erased"] = {"count": len(gone), "note": "the copy kept aside still holds what the other side erased: delete it"}
+        elif gone:
+            report["erased"] = {"count": len(gone), "note": "the other side's user erased these, so they are erased here too"}
+        if dry_run or (report["result"] == "up to date" and not gone):
             return {**report, **({"dry_run": True} if dry_run else {})}
         if details is None:
             return {**report, **_fast_forward(workspace, theirs, scratch, label)}
+        if gone:
+            from somni import amnesia as A
+            if ours.state["phase"] != "closed":
+                raise MergeError("a session is recording into this store; close Pi before merging")
+            A.erase(ours, gone)
+            erased_note = report["erased"]
+            report, details = plan(ours, theirs, forgetting=forgetting, unrelated=unrelated, label=label)
+            report["erased"] = erased_note
+            if report["result"] == "up to date":
+                return {**report, "result": "merged"}
         merged = apply(ours, theirs, details)
         return {**report, "pass": f"d{merged['seq']:06d}"}
     except S.MemoryError as exc:

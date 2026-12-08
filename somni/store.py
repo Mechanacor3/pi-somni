@@ -113,6 +113,8 @@ ACTION_OPS = frozenset({"define_action", "revise_action", "retire_action"})
 MAX_ACTION_FILE_BYTES = 16384
 ACTION_TOOLS_FILE = "action-tools.json"  # tool declarations seen in recording sessions; a cache, not evidence
 SKIPPED_STUB = "left out for privacy"
+ERASED_STUB = "erased by the user"
+AMNESIA_READY = ".amnesia-ready"  # a checked rewrite of the logs that only has to be put in place (amnesia.py)
 PRIVACY_ASKED = "privacy-asked.json"  # beside the logs, not part of them
 EVIDENCE_KINDS = ("quote", "image", "record")
 FAILURES_FILE = "dream-failures.jsonl"  # dream attempts that committed nothing; diagnostics, not evidence
@@ -404,6 +406,12 @@ def _search_fields(record):
 def search_text(record):
     """The text a record's search vectors are made from, and keyed by."""
     return " ".join(_search_fields(record))
+
+
+def _is_erased(entry):
+    """Whether a record or claim is the empty entry amnesia leaves in place of one the user erased."""
+    prefix = len(FORGOTTEN_PREFIX) + 12 if "forgotten" in entry else 13
+    return entry["text"][prefix:] == ERASED_STUB and entry["text"][0] == "["
 
 
 def _record_hash(record):
@@ -900,6 +908,8 @@ class SomniMemory:
             raise MemoryError("subject identity does not match this memory store")
         _validate_limits(manifest.get("limits") or {})
         self.manifest = manifest
+        if os.path.lexists(self.store / AMNESIA_READY):
+            _amnesia_module().finish(self.store)  # erasing was interrupted after it was decided
         state = _read_json(self.store / "state.json")
         journal = self.store / ".transaction.json"
         if os.path.lexists(journal):
@@ -1116,7 +1126,9 @@ class SomniMemory:
 
     @staticmethod
     def _is_blank(record):
-        return "forgotten" in record and record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
+        """Nothing of the record's own text is left: skipped for privacy and old, or erased by the user."""
+        return "forgotten" in record and (record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
+                                          or _is_erased(record))
 
     def secrets_held(self):
         """(messages, active claims) that hold what looks like a secret: from before masking, or while it was turned down.
@@ -1373,42 +1385,47 @@ class SomniMemory:
     def _replay_notes(cls, events, transcript, max_claims=None):
         claims = {}
         for event in events:
-            op = event.get("op")
-            if op == "add":
-                _require_claim_capacity(len(claims), max_claims)
-                claim = event.get("claim")
-                expected_id = f"n{len(claims) + 1:06d}"
-                if not isinstance(claim, dict) or claim.get("id") != expected_id:
-                    raise MemoryError("invalid or duplicate claim event")
-                cls._validate_claim(claim, transcript, claims)
-                claims[claim["id"]] = {**claim, "state": "active", **({"created_at": event["at"]} if "at" in event else {}),
-                                       **({"check": event["check"]} if isinstance(event.get("check"), dict) else {}),
-                                       **cls._insisted(claim, claims, event.get("insisted") is True)}
-                replaced = claim.get("replaces")
-                if replaced:
-                    if replaced not in claims or claims[replaced]["state"] != "active":
-                        raise MemoryError("correction replaces a non-active claim")
-                    cls._supersede(claims, claim)
-            elif op == "promote":
-                claim_id, salience = event.get("claim_id"), event.get("salience")
-                if claim_id not in claims or claims[claim_id]["state"] != "active" or type(salience) is not int or not 1 <= salience <= 5:
-                    raise MemoryError("promotion targets an invalid claim or salience")
-                claims[claim_id]["salience"] = salience
-                if "at" in event:  # a dream that promotes a claim has used it: a rehearsal
-                    claims[claim_id]["rehearsed_at"] = [*claims[claim_id].get("rehearsed_at", []), event["at"]]
-            elif op == "retract":
-                claim_id = event.get("claim_id")
-                if (not isinstance(claim_id, str) or not CLAIM_ID.fullmatch(claim_id)
-                        or claim_id not in claims or claims[claim_id]["state"] != "active"):
-                    raise MemoryError("retraction targets an invalid or non-active claim")
-                if not isinstance(event.get("reason"), str) or not event["reason"].strip():
-                    raise MemoryError("retraction needs a reason")
-                cls._validate_evidence(event.get("evidence"), transcript)
-                claims[claim_id]["state"] = "retracted"
-                claims[claim_id]["retraction_reason"] = event["reason"]
-            else:
-                raise MemoryError("unknown note event operation")
+            cls._replay_note(claims, event, transcript, max_claims)
         return claims
+
+    @classmethod
+    def _replay_note(cls, claims, event, transcript, max_claims=None):
+        """Apply one note event to ``claims``, checking it."""
+        op = event.get("op")
+        if op == "add":
+            _require_claim_capacity(len(claims), max_claims)
+            claim = event.get("claim")
+            expected_id = f"n{len(claims) + 1:06d}"
+            if not isinstance(claim, dict) or claim.get("id") != expected_id:
+                raise MemoryError("invalid or duplicate claim event")
+            cls._validate_claim(claim, transcript, claims)
+            claims[claim["id"]] = {**claim, "state": "active", **({"created_at": event["at"]} if "at" in event else {}),
+                                   **({"check": event["check"]} if isinstance(event.get("check"), dict) else {}),
+                                   **cls._insisted(claim, claims, event.get("insisted") is True)}
+            replaced = claim.get("replaces")
+            if replaced:
+                if replaced not in claims or claims[replaced]["state"] != "active":
+                    raise MemoryError("correction replaces a non-active claim")
+                cls._supersede(claims, claim)
+        elif op == "promote":
+            claim_id, salience = event.get("claim_id"), event.get("salience")
+            if claim_id not in claims or claims[claim_id]["state"] != "active" or type(salience) is not int or not 1 <= salience <= 5:
+                raise MemoryError("promotion targets an invalid claim or salience")
+            claims[claim_id]["salience"] = salience
+            if "at" in event:  # a dream that promotes a claim has used it: a rehearsal
+                claims[claim_id]["rehearsed_at"] = [*claims[claim_id].get("rehearsed_at", []), event["at"]]
+        elif op == "retract":
+            claim_id = event.get("claim_id")
+            if (not isinstance(claim_id, str) or not CLAIM_ID.fullmatch(claim_id)
+                    or claim_id not in claims or claims[claim_id]["state"] != "active"):
+                raise MemoryError("retraction targets an invalid or non-active claim")
+            if not isinstance(event.get("reason"), str) or not event["reason"].strip():
+                raise MemoryError("retraction needs a reason")
+            cls._validate_evidence(event.get("evidence"), transcript)
+            claims[claim_id]["state"] = "retracted"
+            claims[claim_id]["retraction_reason"] = event["reason"]
+        else:
+            raise MemoryError("unknown note event operation")
 
     @staticmethod
     def _insisted(claim, claims, now=False):
@@ -3831,6 +3848,12 @@ def _privacy_module():
     _action_module()  # puts the package on sys.path
     from somni import privacy
     return privacy
+
+
+def _amnesia_module():
+    _action_module()  # puts the package on sys.path
+    from somni import amnesia
+    return amnesia
 
 
 def _claimcheck_module():

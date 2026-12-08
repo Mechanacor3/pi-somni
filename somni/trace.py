@@ -213,12 +213,12 @@ def sources(memory, node, width="likely", graph=None):
     return sorted(rows, key=lambda r: (WIDTHS.index(r["width"]), r["distance"], r["id"]))
 
 
-def affected(memory, ids, width="likely"):
+def affected(memory, ids, width="likely", graph=None):
     """Everything built on ``ids``, the likeliest first. A claim's ``rests`` says how much of what it cites is reached:
     "all", "part" (it also cites something else, which may or may not be enough without this) or "none" (reached only by
     edges nobody cited)."""
     ids = list(dict.fromkeys(ids))
-    graph = Graph(memory)
+    graph = graph or Graph(memory)
     _check(graph, ids, width)
     found = graph.walk(ids, graph.children, width)
     rows = []

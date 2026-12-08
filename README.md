@@ -81,7 +81,7 @@ worth a note. `somni-action-words` covers action words. Pi lists a skill only wh
 - **[Dreams and the wiki](docs/dreams.md).** Budgets, gists, image evidence, merges, failed and interrupted dreams,
   and how the index is ranked.
 - **[Privacy](docs/privacy.md).** Secrets such as API keys are masked before they are written. Sensitive details (health,
-  money, ID numbers and the like) are left out unless you allow them, and Somni tells you when it does that.
+  money, ID numbers and the like) are left out unless you allow them, and Somni tells you when it does that. `somni amnesia` erases something for good.
 - **[The daily journal](docs/journal.md).** One note per day, written from that day's whole transcript: what you
   worked on, decided, and left open, each note citing its records. Days Pi closed on get theirs in the background.
 - **[Memory over time](docs/memory-over-time.md).** Dated records; a fact that changed is kept as history (`update`)

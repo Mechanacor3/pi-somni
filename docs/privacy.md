@@ -59,7 +59,8 @@ privacy:
 - **`keep`** lists sensitive things that are fine to remember. Only your own file counts. A project's `.pi/somni.conf`
   can't set it, because that file can come with a cloned repository.
 - **`never`** lists what is off limits. A project's file can add to your list. A dream that meets
-  an existing memory of such a thing retracts it: Somni stops using it, but its text stays in the claim log.
+  an existing memory of such a thing retracts it: Somni stops using it, but its text stays in the claim log until you
+  [erase it](#erasing-something-for-good).
 
 ### Insisting
 
@@ -90,6 +91,39 @@ then dreamed again right away. It asks about each message once, and only you can
 
 Outside Pi, `somni config add privacy.keep "allergies"` adds to the same setting.
 
+## Erasing something for good
+
+Retracting a memory stops Somni using it, but its text stays in the log. `somni amnesia` removes the text. Close Pi, then
+run it in a terminal:
+
+```sh
+somni amnesia "job interview"                        # words
+somni amnesia --since 2026-03-02 --until 2026-03-04  # days
+somni amnesia n000045 t000123                        # IDs, as somni trace shows them
+```
+
+It lists what it found in your project's memory and your personal one, in three groups:
+
+- **Says it**: messages, memories, wiki pages, journal days and action words that hold those words.
+- **Built on it**: what cites one of those.
+- **Might be related**: looser links, never ticked for you.
+
+You tick or untick by number, `show 3` prints one in full, and nothing happens until you type `ERASE`. There is no undo.
+
+Afterwards the text is gone from every log, with its pictures, search vectors, old page versions and caches. An empty entry
+marks the place, so other IDs stay as they were. The logs get new hashes, so that no hash is left that could confirm a
+guess at the text, also for entries from before 0.12. A memory you kept that quoted an erased message loses the
+quote, becomes uncertain, and is checked again by the next dream if it has other evidence.
+
+- **Only you can do this.** There is no tool or skill for it, dreams can't start it, and it refuses to run without a terminal.
+- **Other copies.** `somni merge` carries the erasing over: what one copy's user erased is erased in the other too, and can't
+  come back from it.
+- **What it finds is up to the words.** The same thing said in other words isn't matched, so try a few. To see
+  what else a message shaped, use `somni trace t000123 --affected --width possible`.
+- **What it can't reach:** Pi's own session files, snapshots, backups and Git history, copies you haven't merged, other
+  projects' memories, what you shared, and your model provider. Nor does it overwrite the disk: the old files are deleted, and
+  a recovery tool may find them for a while.
+
 ## Changing your mind
 
 The raw messages stay in the transcript for `memory.forget_after_days` (30 by default), so a detail that was left out
@@ -101,4 +135,4 @@ its search vectors. An ordinary old message keeps its opening words; these don't
 on stay. With `forget_after_days: 0` nothing is erased, and that includes these messages.
 
 Every entry is written with a random value that is thrown away when the entry is forgotten. The hash that stays keeps
-the chain checkable, but can't be used to test a guess at what the message said. Entries from before 0.12 lack this.
+the chain checkable, but can't be used to test a guess at what the message said. Entries from before 0.12 lack this, unless you use `somni amnesia`.
