@@ -46,6 +46,8 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `store.python` | `SOMNI_PYTHON` | `python3` | Interpreter for the backend. The config files themselves are read with `SOMNI_PYTHON` from the environment, or `python3` |
 | `personal.path` | `SOMNI_PERSONAL` | `auto` | Your personal memory, shared by every project: lessons about you (preferences, how you work) that dreams file there instead of the project's store. `auto` is `~/.somni` in interactive Pi and off in scripted runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere |
 | `personal.never_share` | `SOMNI_NEVER_SHARE` | none | Comma-separated names that `/somni-share` must never write, such as your name, your team's or a client's. Your username, the machine's name and your git name and email are refused anyway |
+| `privacy.keep` | `SOMNI_PRIVACY_KEEP` | nothing sensitive | Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See [Privacy](privacy.md). Read from your own file only, not from a project's |
+| `privacy.never` | `SOMNI_PRIVACY_NEVER` | secrets only | Things Somni must not remember even if asked, in your own words. A project's file can add to this list |
 | `index.bytes` | `SOMNI_INJECT_BYTES` | `4096` | Size of the memory index injected before each prompt (256–8192) |
 | `recording.tool_result_bytes` | `SOMNI_TOOL_RESULT_BYTES` | `4096` | Tool result text kept per record, in UTF-8 bytes (512–8000) |
 | `recording.digest_tools` | `SOMNI_DIGEST_TOOLS` | `stream_read` | Tools whose text output is recorded as a byte count and SHA-256 beside their arguments. An empty list disables this |

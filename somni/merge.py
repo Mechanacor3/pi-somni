@@ -93,7 +93,8 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
                          f"{' …' if len(theirs_forgot) + len(ours_forgot) > MAX_LISTED else ''}). Merge again with "
                          "--forgetting wins (forget them here too) or --forgetting keep (take their whole text back)")
     to_forget = theirs_forgot if forgetting == "wins" else []
-    to_restore = ours_forgot if forgetting == "keep" else []
+    # "keep" takes back what age made this side forget, not what it erased for privacy.
+    to_restore = [i for i in ours_forgot if not ours._is_blank(ours.transcript[i])] if forgetting == "keep" else []
     report["forgetting_changes"] = {"forget": len(to_forget), "restore": len(to_restore)}
 
     # Earlier merges of this fork: which of its records and claims are already here.
@@ -128,9 +129,9 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
             continue
         seq += 1
         copy = {key: value for key, value in record.items()
-                if key not in ("schema", "seq", "id", "prev_sha256", "forgotten", "imported",
+                if key not in ("schema", "seq", "id", "prev_sha256", "salt", "forgotten", "imported",
                                "shown", "after")}  # IDs of the other store: here they would name other memories
-        copy = {"schema": S.SCHEMA, "seq": seq, "id": f"t{seq:06d}", **copy, "prev_sha256": head,
+        copy = {"schema": S.SCHEMA, "seq": seq, "id": f"t{seq:06d}", **copy, "prev_sha256": head, **S._salt(),
                 "imported": {"from": ORIGIN, "fork": label, "ref": record["id"], "sha256": digest,
                              **({"forgotten": True} if "forgotten" in record else {})}}
         head = S.sha(copy)
@@ -249,6 +250,12 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
             continue
         new = add({"op": "add", **claim_fields(claim, links_to)})
         new_map[their_id] = links_to[their_id] = new
+
+    # What the other side left out for privacy stays marked here, so it is erased here too.
+    ours_skips = ours.skips()
+    skips = [{"op": "skip", "ref": ref(their_ref), "kind": kind} for their_ref, skip in theirs.skips().items()
+             for kind in skip["kinds"] if S._ref_number(their_ref) <= k or their_ref in mapping]
+    operations += [op for op in skips if op["kind"] not in ours_skips.get(op["ref"], {}).get("kinds", ())]
 
     counts = {}
     for op in operations:

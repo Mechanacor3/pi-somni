@@ -9,8 +9,8 @@ Vectors live in an SQLite cache beside the store, never in its hash chain. Entri
 and the text, so copies of a store can share one cache and a record's vector is computed once. Only the standard
 library is used: urllib for the endpoint, sqlite3 for the cache.
 
-Forgetting replaces a record's text with a stub, and search then embeds the stub. The forgotten text's vector stays
-in the cache until `somni embed` prunes entries nothing current uses.
+Forgetting replaces a record's text with a stub, search then embeds the stub, and the forgotten text's vectors are
+deleted. `somni embed` prunes whatever else nothing current uses.
 """
 from __future__ import annotations
 
@@ -64,6 +64,7 @@ class Index:
         path = conf["cache"] or os.path.join(str(workspace), "embeddings.sqlite")
         self.db = sqlite3.connect(path, timeout=120)
         self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA secure_delete=ON")  # a deleted vector is overwritten, not just unlinked
         self.db.execute("CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, vector BLOB NOT NULL)")
         self.memo = {}
 
@@ -161,6 +162,22 @@ def rank(memory, records, text_of, query):
             best[seq] = score
     closest = sorted(best, key=lambda s: (best[s], s), reverse=True)[:CANDIDATES]
     return {seq: position for position, seq in enumerate(closest)}
+
+
+def drop(memory, texts):
+    """Delete the vectors of forgotten texts. A cache that is off, missing or busy must not stop the night."""
+    conf = settings()
+    if conf is None or not texts or not os.path.exists(conf["cache"] or os.path.join(str(memory.workspace), "embeddings.sqlite")):
+        return
+    try:
+        index = memory.__dict__.get("_embeddings") or Index(conf, memory.workspace)
+        keys = [index.key(piece) for text in texts for piece in chunks(text)]
+        with index.db:
+            index.db.executemany("DELETE FROM vectors WHERE key = ?", [(key,) for key in keys])
+        for key in keys:
+            index.memo.pop(key, None)
+    except (OSError, sqlite3.Error) as error:
+        print(f"somni: forgotten text's search vectors not deleted ({error}); `somni embed` prunes them", file=sys.stderr)
 
 
 def warm(memory, text_of, prune=True):

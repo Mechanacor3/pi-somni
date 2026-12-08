@@ -49,6 +49,7 @@ import os
 import pathlib
 import posixpath
 import re
+import secrets
 import stat
 import sys
 import tempfile
@@ -111,6 +112,7 @@ ACTIONS_DIR = "actions"
 ACTION_OPS = frozenset({"define_action", "revise_action", "retire_action"})
 MAX_ACTION_FILE_BYTES = 16384
 ACTION_TOOLS_FILE = "action-tools.json"  # tool declarations seen in recording sessions; a cache, not evidence
+SKIPPED_STUB = "left out for privacy"
 EVIDENCE_KINDS = ("quote", "image", "record")
 FAILURES_FILE = "dream-failures.jsonl"  # dream attempts that committed nothing; diagnostics, not evidence
 FAILURE_CAUSES = ("provider_error", "no_submission", "all_rejected", "invalid_submission", "budget_exhausted",
@@ -293,6 +295,12 @@ def sha(value):
     return hashlib.sha256(data).hexdigest()
 
 
+def _salt():
+    """Random bytes in every log entry. The chain keeps an entry's hash after its text is gone, and a short text could be
+    guessed and checked against that hash. The salt goes with the text, so the hash that stays says nothing."""
+    return {"salt": secrets.token_hex(16)}
+
+
 def token_estimate(value):
     size = len(value.encode("utf-8") if isinstance(value, str) else value)
     return (size + 3) // 4
@@ -386,6 +394,15 @@ def _forget_setting():
 
 def _ref_number(ref):
     return int(ref[1:])
+
+
+def _search_fields(record):
+    return (record["text"], record.get("run_label", ""), *record.get("tags", []))
+
+
+def search_text(record):
+    """The text a record's search vectors are made from, and keyed by."""
+    return " ".join(_search_fields(record))
 
 
 def _record_hash(record):
@@ -1025,14 +1042,20 @@ class SomniMemory:
     def _cited_quotes(self, tonight=()):
         """{record id: quotes any claim or retraction cites}, including tonight's prepared operations, which a dream
         may cite from any record it read: a stub keeps them all, so replaying the notes still checks them."""
+        return self._cited("quote", tonight)
+
+    def _cited_images(self, tonight=()):
+        return self._cited("image_sha256", tonight)
+
+    def _cited(self, field, tonight):
         quotes = {}
         evidence = [((e.get("claim") or {}).get("evidence") if e.get("op") == "add" else e.get("evidence")) or []
                     for e in self.note_log]
         evidence += [body.get("evidence") or [] for op, body in tonight if op in ("add", "retract")]
         for items in evidence:
             for item in items:
-                if item.get("quote"):
-                    quotes.setdefault(item["ref"], set()).add(item["quote"])
+                if item.get(field):
+                    quotes.setdefault(item["ref"], set()).add(item[field])
         return quotes
 
     def _forgettable(self, after_days, now, tonight=()):
@@ -1064,8 +1087,48 @@ class SomniMemory:
             text += " | quotes kept: " + " … ".join(kept)
         if len(text.encode("utf-8")) >= len(record["text"].encode("utf-8")):
             return None  # nothing to gain
-        return {**record, "text": text, "forgotten": {"sha256": sha(record), "at": _stamp(now),
+        return {**{key: value for key, value in record.items() if key != "salt"}, "text": text,
+                "forgotten": {"sha256": sha(record), "at": _stamp(now),
                                                      "bytes": len(record["text"].encode("utf-8"))}}
+
+    def skips(self):
+        """{record id: {"kinds", "at", "current"}}: what dreams left out for privacy. ``current`` is False when the
+        privacy setting has changed since the record was last looked at with it."""
+        P, out = _privacy_module(), {}
+        for dream in self.dreams:
+            if "privacy" not in dream:
+                continue
+            current = P.fingerprint(dream.get("salt", "")) == dream["privacy"]
+            for ref in dream.get("redreamed", ()):
+                out.pop(ref, None)
+            for body in dream.get("skipped", ()):
+                entry = out.setdefault(body["ref"], {"kinds": [], "at": dream["at"], "current": current})
+                entry["current"] = current
+                if body["kind"] not in entry["kinds"]:
+                    entry["kinds"].append(body["kind"])
+        return out
+
+    def redreamable(self):
+        """Skipped records whose text is still whole and that the user's privacy setting may now allow."""
+        return [ref for ref, skip in self.skips().items() if not skip["current"] and ref in self._records_by_id
+                and "forgotten" not in self._records_by_id[ref]]
+
+    @staticmethod
+    def _is_blank(record):
+        return "forgotten" in record and record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
+
+    def _blank(self, record, quotes, now, images=()):
+        """The stub of a record skipped for privacy: no opening words, however short it was, and no images. What a claim
+        cites stays (quotes, images), since that claim was kept on purpose."""
+        text = f"{FORGOTTEN_PREFIX}{_stamp(now)[:10]}] {SKIPPED_STUB}"
+        kept = sorted(quote for quote in quotes if quote not in text)
+        if kept:
+            text += " | quotes kept: " + " … ".join(kept)
+        before = record.get("forgotten")
+        cited = [descriptor for descriptor in record.get("images", ()) if descriptor["sha256"] in images]
+        return {**{key: value for key, value in record.items() if key not in ("salt", "images")}, "text": text,
+                **({"images": cited} if cited else {}), "forgotten": {"sha256": _record_hash(record), "at": _stamp(now),
+                              "bytes": before["bytes"] if before else len(record["text"].encode("utf-8"))}}
 
     def _plan_forgetting(self, tonight=()):
         """{seq: stub} for tonight's night pass, which lists each stub's hash before any record is rewritten.
@@ -1082,6 +1145,15 @@ class SomniMemory:
             stub = self._stub(record, quotes.get(record["id"], ()), now)
             if stub is not None:
                 planned[record["seq"]] = stub
+        if after_days > 0:
+            # What privacy left out goes completely once it is that old, also when it is short or among the newest.
+            cutoff, protected = now - _dt.timedelta(days=after_days), self._forget_protected(tonight)
+            images = self._cited_images(tonight)
+            for ref in [*self.skips(), *(body["ref"] for op, body in tonight if op == "skip")]:
+                record = self._records_by_id.get(ref)
+                moment = _parse_time(record.get("at")) if record else None
+                if moment is not None and moment <= cutoff and ref not in protected and not self._is_blank(record):
+                    planned[record["seq"]] = self._blank(record, quotes.get(ref, ()), now, images.get(ref, ()))
         return planned
 
     @staticmethod
@@ -1101,8 +1173,10 @@ class SomniMemory:
         A last check first: a stub is written only if it still holds every quote now cited from its record and no
         word's tests replay it. A stub the pass listed but that isn't written leaves the record whole."""
         quotes, protected = self._cited_quotes(), self._forget_protected()
+        images = self._cited_images()
         replaced = {seq: stub for seq, stub in replaced.items()
-                    if stub["id"] not in protected and all(q in stub["text"] for q in quotes.get(stub["id"], ()))}
+                    if stub["id"] not in protected and all(q in stub["text"] for q in quotes.get(stub["id"], ()))
+                    and images.get(stub["id"], set()) <= {d["sha256"] for d in stub.get("images", ())}}
         if not replaced:
             return 0
         originals = {seq: self.transcript[seq - 1] for seq in replaced}
@@ -1112,7 +1186,18 @@ class SomniMemory:
             # Never leave a store that won't load: put the original records back. They match the chain as they did.
             self._rewrite_transcript(originals)
             return 0
+        self._drop_copies(originals.values())
         return len(replaced)
+
+    def _drop_copies(self, originals):
+        """What the forgotten records left outside the logs: image files no record names now, and search vectors."""
+        kept = {descriptor["sha256"] for record in self.transcript for descriptor in record.get("images", ())}
+        for record in originals:
+            for descriptor in record.get("images", ()):
+                if descriptor["sha256"] not in kept:
+                    self._image_path(descriptor).unlink(missing_ok=True)
+                    self._image_store_bytes = None  # counted again when the next image is stored
+        _embed_module().drop(self, [search_text(record) for record in originals])
 
     def _rewrite_transcript(self, replaced):
         """Replace records ({seq: record}) in the live log and sealed segments, then reload and verify the store."""
@@ -1381,7 +1466,7 @@ class SomniMemory:
         _check_day(day)
         if not isinstance(body, str) or not body.strip():
             raise MemoryError("a journal entry needs a body: notes about the day")
-        body = body.strip()
+        body = self._mask(body.strip())
         if len(body.encode("utf-8")) > MAX_JOURNAL_BYTES:
             raise MemoryError(f"a journal entry is at most {MAX_JOURNAL_BYTES} bytes")
         with self._locked():
@@ -1412,7 +1497,7 @@ class SomniMemory:
                      "version": previous["version"] + 1 if previous else 1}
             seq = self.state.get("journal_events", 0) + 1
             event = {"schema": SCHEMA, "seq": seq, "op": "entry", "entry": entry, "at": _stamp(_now()),
-                     "prev_sha256": self.state.get("journal_head", ZERO_HASH)}
+                     "prev_sha256": self.state.get("journal_head", ZERO_HASH), **_salt()}
             path = self.store / "journal.jsonl"
             if not os.path.lexists(path):
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -1821,6 +1906,22 @@ class SomniMemory:
     def record(self, source, text, **kwargs):
         return self.record_many([(source, text)], **kwargs)[0]
 
+    _removed = ()  # the kinds of secret masked since the session last asked
+
+    def _mask(self, text):
+        """Text without secrets, whatever it is about to be written to."""
+        if not isinstance(text, str):
+            return text
+        text, kinds = _privacy_module().mask(text)
+        if kinds:
+            self._removed = [*self._removed, *kinds]
+        return text
+
+    def removed_secrets(self):
+        """{kind: how many} masked since this was last called."""
+        removed, self._removed = self._removed, ()
+        return {kind: removed.count(kind) for kind in sorted(set(removed))}
+
     def record_many(self, items, *, context=None, images=(), omitted_images=0, clip=False,
                     image_bytes=DEFAULT_IMAGE_BYTES, resize=None, tool_ok=None, calls=None, via_word=None,
                     word_stamp=None, outcome=None, shown=None, after=None):
@@ -1831,7 +1932,7 @@ class SomniMemory:
 
         `calls` ([{tool, ok, start_ms, ms}]) times an action word's nested calls on the word's own result.
         """
-        items = list(items)
+        items = [(source, self._mask(text)) for source, text in items]
         if not items:
             return []
         if calls is not None:
@@ -1884,7 +1985,7 @@ class SomniMemory:
             for source, text in items:
                 seq += 1
                 record = {"schema": SCHEMA, "seq": seq, "id": f"t{seq:06d}", "source": source, "at": at,
-                          "text": _clip_record(text, max_bytes) if clip else text, "prev_sha256": head, **context}
+                          "text": _clip_record(text, max_bytes) if clip else text, "prev_sha256": head, **_salt(), **context}
                 if clip and record["text"] != text:
                     record["original_text_bytes"] = len(text.encode("utf-8"))
                 if tool_ok is not None:
@@ -1934,7 +2035,7 @@ class SomniMemory:
                     continue
                 seq += 1
                 copy = {"schema": SCHEMA, "seq": seq, "id": f"t{seq:06d}", "source": original["source"],
-                        "at": original.get("at", _stamp(_now())), "text": original["text"], "prev_sha256": head,
+                        "at": original.get("at", _stamp(_now())), "text": self._mask(original["text"]), "prev_sha256": head, **_salt(),
                         **{key: original[key] for key in ("run_label", "tags", "outcome", "tool_ok") if key in original},
                         "imported": {"from": origin, "ref": original["id"], "sha256": digest}}
                 head = sha(copy)
@@ -2020,6 +2121,8 @@ class SomniMemory:
             self._load_locked()
             if self.state["phase"] != "open":
                 raise MemoryError("agent notes require an open subject session")
+            masked = _privacy_module().mask_operation({"text": text, "gist": gist, "evidence": evidence}, self._mask)
+            text, gist, evidence = masked["text"], masked["gist"], masked["evidence"]
             return self._append_claim(text, status, evidence, salience, links or [], None, gist=gist, standing=standing)
 
     def _append_claim(self, text, status, evidence, salience, links, replaces, *, gist=None, standing=False):
@@ -2038,7 +2141,7 @@ class SomniMemory:
         self._validate_claim(claim, self._records_by_id, self.claims)
         self._check_cited_images(claim["evidence"])
         event = {"schema": SCHEMA, "seq": self.state["note_events"] + 1, "op": "add", "claim": claim,
-                 "at": _stamp(_now()), "prev_sha256": self.state["notes_head"]}
+                 "at": _stamp(_now()), "prev_sha256": self.state["notes_head"], **_salt()}
         self._commit_logs({"notes.jsonl": [_encode_log_record(event)]}, {
             **self.state, "note_events": event["seq"], "notes_head": sha(event),
             "next_claim": self.state["next_claim"] + 1,
@@ -2050,7 +2153,8 @@ class SomniMemory:
         return claim_id
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
-              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None):
+              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
+              redreamed=()):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2071,6 +2175,8 @@ class SomniMemory:
 
         ``lenient_images`` keeps a citation's {ref} when only its image digest is wrong or unviewed,
         downgrading a verified claim that is left without proof; the pass lists each downgrade.
+
+        ``redreamed`` lists records an earlier pass skipped for privacy that this one looked at again.
         """
         if not isinstance(proposal, dict) or proposal.get("schema") != SCHEMA or set(proposal) != {"schema", "operations"}:
             raise MemoryError(f'a dream proposal is exactly {{"schema": {SCHEMA}, "operations": [...]}}; '
@@ -2081,6 +2187,8 @@ class SomniMemory:
             got = f"this one has {len(operations)}" if isinstance(operations, list) else f"got {type(operations).__name__}"
             raise MemoryError(f"a dream proposal takes {minimum}-{MAX_DREAM_OPERATIONS} operations; {got}. "
                               "Keep the most useful ones")
+        operations = [_privacy_module().mask_operation(operation, self._mask) for operation in operations]
+        proposal = {**proposal, "operations": operations}
         usage = _usage(usage)
         proposal_bytes = canonical(proposal).encode("utf-8")
         if len(proposal_bytes) > MAX_INPUT_BYTES:
@@ -2118,7 +2226,7 @@ class SomniMemory:
             forget = self._plan_forgetting(prepared) if night else {}
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
                                author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
-                               backlog=backlog,
+                               backlog=backlog, redreamed=redreamed,
                                downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             self._load_locked(force=True)
             if forget:
@@ -2261,6 +2369,14 @@ class SomniMemory:
             prepared.append(("page", page))
             pages[page["slug"]] = page
             return next_claim
+        if op == "skip":
+            kinds = _privacy_module().KINDS
+            if set(operation) != {"op", "ref", "kind"} or operation["kind"] not in list(kinds):
+                raise MemoryError(f'skip is {{"op":"skip","ref":"t000012","kind":...}} with a kind of {", ".join(kinds)}, and nothing else')
+            if not isinstance(operation["ref"], str) or operation["ref"] not in self._records_by_id:
+                raise MemoryError(f"skip names {operation['ref']!r}, which is not a record this pass can see")
+            prepared.append(("skip", {"ref": operation["ref"], "kind": operation["kind"]}))
+            return next_claim
         if op == "promote":
             if set(operation) != {"op", "claim_id", "salience"}:
                 raise MemoryError("promote needs exactly claim_id and salience")
@@ -2363,18 +2479,23 @@ class SomniMemory:
         return next_claim
 
     def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
-                      downgrades=(), forgot=None, backlog=False, merge=None):
+                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=()):
         """Commit one pass. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
         words = [body for op, body in prepared if op == "action"]
-        prepared = [(op, body) for op, body in prepared if op != "action"]
+        known = {(ref, kind) for ref, skip in self.skips().items() for kind in skip["kinds"]}
+        skipped = []
+        for op, body in prepared:
+            if op == "skip" and body not in skipped:
+                skipped.append(body)
+        prepared = [(op, body) for op, body in prepared if op not in ("action", "skip")]
         wiki_events = []
         wiki_seq, wiki_head = self.state.get("wiki_events", 0), self.state.get("wiki_head", ZERO_HASH)
         for op, body in prepared:
             if op in ("page", "drop_page"):
                 wiki_seq += 1
-                event = {"schema": SCHEMA, "seq": wiki_seq, "op": op, "prev_sha256": wiki_head,
+                event = {"schema": SCHEMA, "seq": wiki_seq, "op": op, "prev_sha256": wiki_head, **_salt(),
                          **({"page": body} if op == "page" else body)}
                 wiki_events.append(event)
                 wiki_head = sha(event)
@@ -2387,7 +2508,7 @@ class SomniMemory:
         for op, body in prepared:
             note_seq += 1
             event = {"schema": SCHEMA, "seq": note_seq, "op": op, "at": at,
-                     "prev_sha256": notes_head, **({"claim": body} if op == "add" else body)}
+                     "prev_sha256": notes_head, **_salt(), **({"claim": body} if op == "add" else body)}
             note_events.append(event)
             notes_head = sha(event)
         pass_number = self.state["dream_count"] + 1
@@ -2397,8 +2518,8 @@ class SomniMemory:
             count, head = merge["bound"], merge["bound_head"]
         dream = {"schema": SCHEMA, "seq": pass_number, "transcript_count": count, "at": at,
                  "transcript_head": head, "operation_count": len(prepared),
-                 "proposal_sha256": sha(proposal_bytes), "input_bytes": len(proposal_bytes),
-                 "input_tokens_estimate": token_estimate(proposal_bytes), "prev_sha256": self.state["dreams_head"]}
+                 "input_bytes": len(proposal_bytes),
+                 "input_tokens_estimate": token_estimate(proposal_bytes), "prev_sha256": self.state["dreams_head"], **_salt()}
         merged = sum(op == "add" and "merged_from" in body for op, body in prepared)
         dream["added_count"] = sum(op == "add" for op, _ in prepared) - merged
         dream["merged_count"] = merged
@@ -2415,6 +2536,15 @@ class SomniMemory:
             dream["live"] = True  # a daydream: committed while recording continued past its snapshot
         if downgrades:
             dream["image_downgrades"] = list(downgrades)
+        if skipped or redreamed:
+            dream["privacy"] = _privacy_module().fingerprint(dream["salt"])
+        if skipped:
+            dream["skipped"] = skipped  # sensitive details left out: the record and the kind, never the detail
+            dream["operation_count"] += len(skipped)
+            if news := sorted({body["kind"] for body in skipped if (body["ref"], body["kind"]) not in known}):
+                dream["skipped_new"] = news  # what the user hasn't been told about yet
+        if redreamed:
+            dream["redreamed"] = sorted(redreamed)
         if forgot:
             dream["forgot"] = forgot  # {seq: sha256 of the stub} for the records this night forgets
         if usage:
@@ -2542,6 +2672,8 @@ class SomniMemory:
         for dream in reversed(self.dreams):
             if dream.get("author") == "merge":
                 continue
+            if dream.get("redreamed"):
+                continue
             if not dream.get("live"):
                 break
             ids = dream.get("added_ids", []) + ids
@@ -2579,9 +2711,7 @@ class SomniMemory:
         quoted = len(text) > 2 and text[0] == text[-1] == '"'
         needle = (text[1:-1] if quoted else query).casefold()
 
-        def fields(record):
-            return (record["text"], record.get("run_label", ""), *record.get("tags", []))
-
+        fields = _search_fields
         exact = {record["seq"] for record in self.transcript if any(needle in value.casefold() for value in fields(record))}
         if quoted:  # an exact phrase, as asked: newest first, since a limit should cut the oldest
             return [record for record in reversed(self.transcript) if record["seq"] in exact][:limit]
@@ -2598,7 +2728,7 @@ class SomniMemory:
 
         ranked = {record["seq"]: score for score, record in
                   _bm25([terms(record) for record in self.transcript], self.transcript, query)}
-        meaning = _embed_module().rank(self, self.transcript, lambda r: " ".join(fields(r)), query)
+        meaning = _embed_module().rank(self, self.transcript, search_text, query)
         if meaning is not None:  # fuse word and meaning rankings by reciprocal rank
             words = {seq: position for position, seq in
                      enumerate(sorted(ranked, key=lambda s: (ranked[s], s), reverse=True))}
@@ -2778,7 +2908,7 @@ class SomniMemory:
             raise MemoryError("dream failure detail must be text")
         entry = {"at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "cause": failure["cause"],
                  "kind": failure["kind"], **({"category": category} if category else {}),
-                 **({"stage": stage} if stage else {}), "detail": " ".join(detail.split())[:500]}
+                 **({"stage": stage} if stage else {}), "detail": " ".join(self._mask(detail).split())[:500]}
         for key in ("reads", "submissions", "images"):
             value = failure.get(key, 0)
             if type(value) is not int or not 0 <= value <= 10_000:
@@ -3492,6 +3622,7 @@ def _dream_summary(dream):
             **({"backlog": True} if dream.get("backlog") else {}),
             **({"usage": dream["usage"]} if dream.get("usage") else {}),
             **({"added_ids": dream["added_ids"]} if dream.get("added_ids") else {}),
+            **({"skipped": _privacy_module().describe(dream["skipped_new"])} if dream.get("skipped_new") else {}),
             "merged_count": dream.get("merged_count", default), "rejected_count": len(dream.get("rejected", [])),
             "operation_count": dream["operation_count"], "transcript_count": dream["transcript_count"],
             **({"at": dream["at"]} if dream.get("at") else {}),
@@ -3502,12 +3633,14 @@ DAYDREAM_OVERLAP = 8  # records before the last pass's head that a daydream sees
 
 
 def _recent(memory, include_images, viewed, *, record_limit=DEFAULT_DREAM_RECORDS,
-            record_bytes=DEFAULT_DREAM_RECORD_BYTES, head=None, related=False, backlog=False):
+            record_bytes=DEFAULT_DREAM_RECORD_BYTES, head=None, related=False, backlog=False, refs=None):
     """The records a dream reviews: the newest `record_limit` up to the head. A daydream (`head` set) starts a few
     records before the last pass's head instead, so it doesn't resend records earlier passes already reviewed.
 
     With `backlog`, a night dream facing more unreviewed records than it can take reviews the oldest of them first,
-    and says how far it got (`through`, a transcript count to bind its pass to) and how many wait (`remaining`)."""
+    and says how far it got (`through`, a transcript count to bind its pass to) and how many wait (`remaining`).
+
+    With `refs`, it reviews those records only, all of which an earlier pass has already reviewed."""
     if type(record_limit) is not int or not 1 <= record_limit <= DEFAULT_DREAM_RECORDS:
         raise MemoryError(f"dream record limit must be 1-{DEFAULT_DREAM_RECORDS}")
     if type(record_bytes) is not int or not 64 <= record_bytes <= MAX_RECORD_BYTES:
@@ -3516,7 +3649,11 @@ def _recent(memory, include_images, viewed, *, record_limit=DEFAULT_DREAM_RECORD
     reviewed = None
     chunk = {}
     last = memory.dreams[-1]["transcript_count"] if memory.dreams else 0
-    if head is None and backlog and len(records) - last > record_limit:
+    if refs is not None:
+        records = [memory._records_by_id[ref] for ref in sorted(refs)]
+        chunk = {"through": last, "remaining": max(0, len(records) - record_limit)}
+        records = records[:record_limit]
+    elif head is None and backlog and len(records) - last > record_limit:
         start = max(0, last - DAYDREAM_OVERLAP)
         if start:
             reviewed = records[start - 1]["id"]
@@ -3570,6 +3707,12 @@ def _embed_module():
     _action_module()  # puts the package on sys.path
     from somni import embed
     return embed
+
+
+def _privacy_module():
+    _action_module()  # puts the package on sys.path
+    from somni import privacy
+    return privacy
 
 
 def _share_module():
@@ -3660,6 +3803,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
                                         **({"shown": shown.ever} if shown else {}),
+                                        **({"redreamed": _redreamed(memory, args["redreamed"])} if args.get("redreamed") else {}),
                                         **({"backlog": True} if through is not None else {}))
         memory.clear_dream_cache()
         summary = {**dream, **_dream_summary(dream)}
@@ -3774,12 +3918,19 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         if type(start) is not int or not 0 <= start <= memory.state["transcript_count"]:
             raise MemoryError("count must be a transcript count")
         return memory.transcript[start:start + 64]
+    elif method == "privacy":
+        P = _privacy_module()
+        return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
+    elif method == "privacy_news":  # what was masked since the last time the session asked
+        removed = [m.removed_secrets() for m in (memory, personal) if m is not None]
+        return {kind: max(r.get(kind, 0) for r in removed) for kind in sorted({k for r in removed for k in r})}
     elif method == "recent":
+        redream = args.get("redream") is True and daydream is None
         recent = _recent(memory.load(), args.get("include_images", False), viewed,
                          record_limit=args.get("record_limit", DEFAULT_DREAM_RECORDS),
                          record_bytes=args.get("record_bytes", DEFAULT_DREAM_RECORD_BYTES), head=daydream,
                          backlog=daydream is None and args.get("backlog") is True,
-                         related=args.get("related") is True)
+                         related=args.get("related") is True, refs=memory.redreamable() if redream else None)
         if personal is not None and daydream is None and args.get("related") is True:
             # The night dream sees the personal claims these records touch (and every personal standing one), so it
             # updates them instead of adding near-duplicates.
@@ -4048,6 +4199,13 @@ def _personal_claim(claim):
     return {**out, "personal": True}
 
 
+def _redreamed(memory, refs):
+    known = memory.skips()
+    if not isinstance(refs, list) or not all(isinstance(ref, str) and ref in known for ref in refs):
+        raise MemoryError("redreamed lists records an earlier pass skipped")
+    return refs
+
+
 def _strip_personal(value):
     if isinstance(value, str):
         return value[len(PERSONAL):] if value.startswith(PERSONAL) else value
@@ -4083,7 +4241,7 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
     personal_pass = None
     if personal_ops:
         memory.load()
-        prepared = []
+        prepared, copies = [], {}
         for index, op in personal_ops:
             try:
                 op = {key: _strip_personal(value) if key in ("claim_id", "claim_ids", "claims", "links") else value
@@ -4096,6 +4254,7 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
                         raise MemoryError(f"evidence reference {missing[0]!r} is missing or unknown")
                     mapping = personal.import_records([memory._records_by_id[item["ref"]] for item in local],
                                                       str(memory.store))
+                    copies.update(mapping)
                     op["evidence"] = [{**item, "ref": mapping.get(item.get("ref"), _strip_personal(item.get("ref")))}
                                       if isinstance(item, dict) else item for item in op["evidence"]]
                 prepared.append((index, op))
@@ -4103,10 +4262,14 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
                 rejected.append({"index": index, "reason": f"personal: {str(exc)[:290]}"})
         if prepared:
             try:
-                personal_pass = personal.dream({"schema": 1, "operations": [op for _, op in prepared]}, partial=True,
+                # A record cited for one thing and skipped for another: its copy there goes when the original does.
+                skips = [{**op, "ref": copies[op["ref"]]} for _, op in project_ops if isinstance(op, dict)
+                         and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
+                skips = skips[:MAX_DREAM_OPERATIONS - len(prepared)]
+                personal_pass = personal.dream({"schema": 1, "operations": [*(op for _, op in prepared), *skips]}, partial=True,
                                                viewed_images=options.get("viewed_images"))
                 rejected += [{"index": prepared[r["index"]][0], "reason": f"personal: {r['reason']}"}
-                             for r in personal_pass.get("rejected", [])]
+                             for r in personal_pass.get("rejected", []) if r["index"] < len(prepared)]
             except MemoryError as exc:
                 rejected += [{"index": index, "reason": f"personal: {str(exc)[:290]}"} for index, _ in prepared]
     if personal_ops and personal_pass is None and not project_ops:

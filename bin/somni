@@ -167,10 +167,7 @@ def embed_command(argv):
         os.environ.update(C.resolve(pathlib.Path(args.cwd).resolve(), dict(os.environ))["env"])
         workspace, subject = store_location(args)
         memory = S.SomniMemory(workspace, subject).load()
-
-        def text_of(record):
-            return " ".join((record["text"], record.get("run_label", ""), *record.get("tags", [])))
-        print(json.dumps(E.warm(memory, text_of, prune=not args.no_prune), indent=2))
+        print(json.dumps(E.warm(memory, S.search_text, prune=not args.no_prune), indent=2))
         return 0
     except (S.MemoryError, ValueError, OSError, C.ConfigError) as exc:
         print(f"somni: {exc}", file=sys.stderr)

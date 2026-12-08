@@ -49,6 +49,8 @@ class Setting:
     default_text: str = ""  # how the default is described when it isn't a plain value
     invalid: object = None  # what an unusable value means, when falling back to the default would be unsafe
     invalid_text: str = ""
+    own: bool = False  # only the user's own file or environment may set it: a project's file comes with a clone
+    adds: bool = False  # the project's file adds to the user's instead of replacing it
 
 
 SETTINGS = (
@@ -70,6 +72,13 @@ SETTINGS = (
             "Comma-separated names that `/somni-share` must never write, such as your name, your team's or a "
             "client's. Your username, the machine's name and your git name and email are refused anyway",
             default_text="none"),
+    Setting("privacy.keep", "SOMNI_PRIVACY_KEEP", "text", "",
+            "Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See "
+            "[Privacy](privacy.md). Read from your own file only, not from a project's",
+            default_text="nothing sensitive", own=True),
+    Setting("privacy.never", "SOMNI_PRIVACY_NEVER", "text", "",
+            "Things Somni must not remember even if asked, in your own words. A project's file can add to this list",
+            default_text="secrets only", adds=True),
     Setting("index.bytes", "SOMNI_INJECT_BYTES", "int", 4096, "Size of the memory index injected before each prompt",
             256, 8192),
     Setting("recording.tool_result_bytes", "SOMNI_TOOL_RESULT_BYTES", "int", 4096,
@@ -566,6 +575,10 @@ def resolve(cwd=None, env=None):
                 errors.append({"file": str(path), "line": line, "message": message})
                 continue
             setting = BY_KEY[key]
+            if setting.own and label == "project":
+                errors.append({"file": str(path), "line": line, "message": f"{key} is yours to set, not a project's: put it "
+                               f"in {config_files(cwd, env)[0][1]}"})
+                continue
             try:
                 checked, warning = check_value(setting, value)
             except ConfigError as exc:
@@ -584,7 +597,10 @@ def resolve(cwd=None, env=None):
         value, source, from_file = setting.default, "default", False
         for layer in layers:
             if setting.key in layer:
+                earlier = value if setting.adds and from_file else ""
                 value, source = layer[setting.key]
+                if earlier:
+                    value = f"{earlier.strip()}; {value.strip()}"
                 from_file = True
         if setting.env in env:
             text = env[setting.env]
