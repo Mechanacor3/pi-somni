@@ -65,21 +65,25 @@ class ClaimCheck(unittest.TestCase):
         with self.assertRaisesRegex(S.MemoryError, "rejected"):
             self.request("dream_check", MOVED, {**TEA, "evidence": [{"ref": "t000002", "quote": "coffee"}]}, check=True)
 
-    def test_half_support_is_sent_back_once_and_then_saved_as_uncertain_with_the_reason(self):
-        with self.assertRaisesRegex(S.MemoryError, r"second look found 1 .*op 0 \(add\): partial. reason 1"):
-            self.request("dream", MOVED, TEA, claim_check=reply((1, "partial"), (2, "full")), send_back=True)
-        self.assertEqual(self.claims(), {})
-        ask = self.request("dream_check", MOVED, TEA)
-        self.assertEqual(ask["n"], 1, "what passed isn't asked again")
-        self.request("dream", MOVED, TEA, claim_check=reply((1, "partial")), send_back=False)
+    def test_half_support_is_saved_as_uncertain_and_the_next_dream_is_told_why(self):
+        self.request("dream", MOVED, TEA, claim_check=reply((1, "partial"), (2, "full")))
         self.assertEqual(self.claims(), {MOVED["text"]: ("uncertain", {"verdict": "partial", "reason": "reason 1"}),
                                          TEA["text"]: ("verified", {"verdict": "full"})})
         self.assertNotIn("check", self.memory.note_log[0]["claim"], "the claim itself keeps its 0.11 form")
+        self.assertEqual([(c["id"], c["doubt"]) for c in self.memory.load().unchecked_claims()], [("n000001", "reason 1")])
+        self.request("dream")  # a night that leaves it as it is
+        self.assertEqual(self.memory.load().unchecked_claims(), [], "a doubt is raised once")
+
+    def test_what_passed_is_not_asked_about_again_when_the_pass_is_rejected(self):
+        bad = {**TEA, "text": "Coffee.", "evidence": [{"ref": "t000002", "quote": "coffee"}]}
+        with self.assertRaisesRegex(S.MemoryError, "nothing committed"):
+            self.request("dream", MOVED, bad, claim_check=reply((1, "full"), (2, "partial")), check=True)
+        self.assertEqual(self.request("dream_check", MOVED, TEA)["n"], 1)
 
     def test_a_failed_check_leaves_claims_unchecked_for_the_next_night(self):
         for text, answer in (("no answer", ""), ("garbled", "{\"checks\": [{\"claim\": 7, \"verdict\": \"full\"}, 3]}")):
             with self.subTest(text):
-                self.request("dream", {**TEA, "text": f"Green tea ({text})."}, claim_check=answer, send_back=True)
+                self.request("dream", {**TEA, "text": f"Green tea ({text})."}, claim_check=answer)
                 self.assertEqual(self.claims()[f"Green tea ({text})."], ("uncertain", {"verdict": "not_checked"}))
         self.assertEqual([c["id"] for c in self.memory.load().unchecked_claims()], ["n000001", "n000002"])
         self.request("dream", {**TEA, "op": "correct", "claim_id": "n000001"}, claim_check=reply((1, "full")))

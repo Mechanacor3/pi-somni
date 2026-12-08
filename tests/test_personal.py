@@ -105,12 +105,12 @@ class PersonalTest(unittest.TestCase):
                                 personal=self.personal)
         self.assertEqual([r["id"] for r in found], ["p:t000001"])
 
-    def test_without_a_personal_store_scope_personal_is_refused(self):
+    def test_without_a_personal_store_a_dream_keeps_a_personal_claim_in_the_project(self):
         said, = self.session(self.a, ("ordinary_observation", "USER: I like tabs"))
-        with self.assertRaisesRegex(SomniError, "personal memory is off"):
-            _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
-                {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
-                 "evidence": [{"ref": said}]}]})}, writable=True)
+        _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
+             "evidence": [{"ref": said}]}]})}, writable=True)
+        self.assertIn("Use tabs.", [c["text"] for c in self.a.load().claims.values()])
 
 
 if __name__ == "__main__":

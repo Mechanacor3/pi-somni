@@ -2794,10 +2794,14 @@ class SomniMemory:
         return [claim for _, claim in _bm25([doc for doc, _ in near], [claim for _, claim in near], text)[:limit]]
 
     def unchecked_claims(self, limit=12):
-        """Claims saved as uncertain only because the claim check couldn't run: tonight's dream may submit them again."""
-        ids = [claim["id"] for claim in self.claims.values() if claim["state"] == "active"
-               and claim.get("check", {}).get("verdict") == "not_checked"]
-        return self.claims_by_id(ids[-limit:])
+        """What the claim check left for tonight's dream: claims it couldn't look at, and those it doubted in the last
+        offline pass, with its reason. A doubt is raised once; after that the claim is an ordinary uncertain one."""
+        last = next((set(d.get("added_ids", [])) for d in reversed(self.dreams)
+                     if not d.get("live") and not d.get("redreamed") and d.get("author") not in ("merge", "amnesia")), set())
+        doubts = {claim["id"]: claim["check"].get("reason", "") for claim in self.claims.values()
+                  if claim["state"] == "active" and (verdict := claim.get("check", {}).get("verdict"))
+                  and (verdict == "not_checked" or verdict != "full" and claim["id"] in last)}
+        return [{**claim, "doubt": doubts[claim["id"]]} for claim in self.claims_by_id(list(doubts)[-limit:])]
 
     def day_lessons(self, limit=64):
         """Unverified claims that daydreams added since the last offline dream: tonight's dream checks them."""
@@ -3972,8 +3976,6 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             checks = C.answers(args["claim_check"], asked["numbers"])
             checks = {i: {**v, **({"reason": memory._mask(v["reason"])} if "reason" in v else {})} for i, v in checks.items()}
             passed.update(C.key(operations[i]) for i, v in checks.items() if v["verdict"] == "full")
-            if args.get("send_back") is True and (message := C.send_back(checks, operations)):
-                raise MemoryError(message)
             checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
                            if i not in checks and isinstance(op, dict) and C.key(op) in passed})
         dream, layered = _dream_layered(memory, both, parsed, partial=True, **({"checks": checks} if checks else {}),
@@ -4441,10 +4443,8 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
     first. The project pass is committed even when every operation went personal: it marks the records reviewed."""
     operations = parsed.get("operations") if isinstance(parsed, dict) else None
     if personal is None or not isinstance(operations, list):
-        if isinstance(operations, list) and any(isinstance(op, dict) and op.get("scope") == "personal" for op in operations):
-            raise MemoryError("personal memory is off in this session; leave out \"scope\": \"personal\"")
-        if isinstance(operations, list):  # "scope": "project" is where every operation goes anyway
-            parsed = {**parsed, "operations": [{k: v for k, v in op.items() if not (k == "scope" and v == "project")}
+        if isinstance(operations, list):  # without a personal memory everything goes here, whatever its scope says
+            parsed = {**parsed, "operations": [{k: v for k, v in op.items() if not (k == "scope" and v in ("project", "personal"))}
                                                if isinstance(op, dict) else op for op in operations]}
         return memory.dream(parsed, **options), None
     project_ops, personal_ops = [], []  # (original index, operation)

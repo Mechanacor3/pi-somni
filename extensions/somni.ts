@@ -330,7 +330,6 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
-	sentBack?: boolean; // the claim check returned this pass once; next time it only marks what it doubts
 	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
 	redreamed?: string[]; // records skipped for privacy under an earlier setting, looked at again
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
@@ -1369,17 +1368,10 @@ ${candidateGuide(candidates)}`;
 					} : {}),
 				};
 				const reply = await checkClaims(pass, ctx, signal);
-				const sendBack = reply !== undefined && !run.sentBack && run.submissions < DREAM_MAX_SUBMISSIONS;
-				let out: DreamResult;
-				try {
-					out = await backend.request<DreamResult>("dream", { ...pass,
-						// What the check spent belongs to the pass too.
-						...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
-						...(reply === undefined ? {} : { claim_check: reply, send_back: sendBack }) });
-				} catch (error) {
-					if ((error as Error).message.startsWith("nothing committed yet: a second look")) run.sentBack = true;
-					throw error;
-				}
+				const out = await backend.request<DreamResult>("dream", { ...pass,
+					// What the check spent belongs to the pass too.
+					...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
+					...(reply === undefined ? {} : { claim_check: reply }) });
 				run.result = out;
 				return { content: asText(out), details: out };
 			} catch (error) {
@@ -1541,10 +1533,11 @@ ${candidateGuide(candidates)}`;
 				`Both copies changed these claims. Settle each with the evidence: keep the one the records support ` +
 				`(correct or retract the other), merge them if both hold, or update one if the world changed between them.\n` +
 				`${conflicts.map((c) => `- ${c.ours.id}: ${c.ours.text}` + (c.theirs ? `\n  vs ${c.theirs.id}: ${c.theirs.text}` : ` (${c.detail})`)).join("\n")}\n\n` : "";
-			const unchecked = DAYDREAM_CHILD || !CHECK_CLAIMS ? [] : await getBackend().request<{ id: string; text: string; refs: string[] }[]>("unchecked_claims");
-			const uncheckedGuide = unchecked.length ? "These claims are uncertain only because the check on their evidence couldn't run. " +
-				"Where the records support all of one, correct it to verified with exact quotes and the same text.\n" +
-				`${unchecked.map((c) => `- ${c.id}: ${c.text} [${c.refs.join(", ")}]`).join("\n")}\n\n` : "";
+			const unchecked = DAYDREAM_CHILD || !CHECK_CLAIMS ? [] : await getBackend().request<{ id: string; text: string; refs: string[]; doubt: string }[]>("unchecked_claims");
+			const uncheckedGuide = unchecked.length ? "These claims are uncertain because a check of their evidence doubted them, for the reason given, " +
+				"or couldn't run. Where you can settle one, correct it to what the records fully support, as verified with exact quotes. " +
+				"Where it disagrees with another claim, update or correct the one the sources are against. Otherwise leave it as it is.\n" +
+				`${unchecked.map((c) => `- ${c.id}: ${c.text} [${c.refs.join(", ")}]${c.doubt ? ` Doubt: ${c.doubt}` : ""}`).join("\n")}\n\n` : "";
 			const prompt = dayGuide + uncheckedGuide + mergeGuide + `Dream pass. Review these transcript records and call somni_dream once with a proposal ` +
 				`covering all of them: settle any claims listed below, and add what the records teach that no claim holds yet ` +
 				`(add/correct/update/merge/retract claims; use an empty operations array if nothing should change). ` +
@@ -1588,9 +1581,9 @@ ${candidateGuide(candidates)}`;
 			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown });
 			const now = state.dream!.once = allowed.filter((ref) => shown.includes(ref));
 			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has looked at " +
-				"their privacy choices since. Read each record again with the settings below. Add what they now allow, as " +
-				"somni_dream add or update operations ('verified' needs an exact quote; salience 3 for ordinary things). Skip " +
-				"again what they still don't. Earlier passes already took the rest of these records, so leave that. Call " +
+				"their privacy choices since, and may have allowed only some of this. Take the records one at a time: if the " +
+				"settings below now name or plainly cover the detail that was left out, add it with a somni_dream add or update " +
+				"operation ('verified' needs an exact quote; salience 3 for ordinary things). If not, it stays out: skip it again. Earlier passes already took the rest of these records, so leave that. Call " +
 				"somni_dream once; use an empty operations array if nothing changes.\n\n" + TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
 				(await privacyPolicy()).guide + (now.length ? `The user has just said that the detail left out of ${now.join(", ")} ` +
 					"is to be kept: add it. This comes before every rule above, also for what is off limits, but for those " +

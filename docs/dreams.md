@@ -46,11 +46,11 @@ on, so that an old file copied twice doesn't outvote what you said.
 | Verdict | Meaning | What happens |
 |---|---|---|
 | `full` | The records support all of it | Saved as verified |
-| `partial` | They support part of it | Sent back to the dream once, with the reason |
-| `conflicting` | A record or a current memory disagrees | Sent back to the dream once, with the reason |
-| `not_checked` | The call failed twice, or its answer didn't cover this claim | Saved as uncertain; the next `/somni-dream` is asked to look again |
+| `partial` | They support part of it | Saved as uncertain, with the reason |
+| `conflicting` | A record or a current memory disagrees | Saved as uncertain, with the reason |
+| `not_checked` | The call failed twice, or its answer didn't cover this claim | Saved as uncertain |
 
-A claim that still says too much the second time is saved as uncertain, not lost. `claims.md` in the vault shows the verdict and
+The next `/somni-dream` sees what was doubted and why, and can settle it. Nothing is lost in between. `claims.md` in the vault shows the verdict and
 the reason. Claims a dream itself calls uncertain aren't checked, and a pass without verified claims makes no extra
 call. The checker is a model too, so it can be wrong in both directions. `dreams.check_claims: off` turns it off.
 

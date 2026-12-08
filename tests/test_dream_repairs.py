@@ -51,12 +51,13 @@ class RepairTest(unittest.TestCase):
         self.m.dream({"schema": 1, "operations": [good, bad]}, partial=True)  # the last attempt keeps what is valid
         self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 1)
 
-    def test_scope_project_is_accepted_without_a_personal_memory(self):
-        op = {**self.add(PLAIN), "scope": "project"}
-        _dream_layered(self.m, None, {"schema": 1, "operations": [op]}, partial=True)
-        self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 1)
-        with self.assertRaisesRegex(SomniError, "personal memory is off"):
-            _dream_layered(self.m, None, {"schema": 1, "operations": [{**op, "scope": "personal"}]}, partial=True)
+    def test_without_a_personal_memory_a_claim_is_saved_here_whatever_its_scope(self):
+        for count, scope in enumerate(("project", "personal"), 1):
+            op = {**self.add(PLAIN), "text": f"The freeze, as a {scope} claim.", "scope": scope}
+            _dream_layered(self.m, None, {"schema": 1, "operations": [op]}, partial=True, check=True)
+            self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), count)
+        with self.assertRaisesRegex(SomniError, "nothing committed"):
+            _dream_layered(self.m, None, {"schema": 1, "operations": [{**op, "scope": "team"}]}, partial=True, check=True)
 
 
 if __name__ == "__main__":

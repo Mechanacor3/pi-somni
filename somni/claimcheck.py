@@ -140,16 +140,3 @@ def answers(reply, numbers):
         reason = " ".join(str(entry.get("reason") or "").split())[:MAX_REASON]
         found[numbers[number]] = {"verdict": entry["verdict"], **({"reason": reason} if reason and entry["verdict"] != "full" else {})}
     return {index: found.get(index, {"verdict": "not_checked"}) for index in numbers.values()}
-
-
-def send_back(verdicts, operations):
-    """What the dreamer is told about claims that didn't pass, or "" when all did."""
-    failed = {i: v for i, v in verdicts.items() if v["verdict"] in ("partial", "conflicting")}
-    if not failed:
-        return ""
-    listed = "; ".join(f"op {i} ({operations[i]['op']}): {v['verdict']}. {v.get('reason', '')}" for i, v in sorted(failed.items()))
-    return (f"nothing committed yet: a second look found {len(failed)} verified claim(s) that go beyond their evidence or "
-            f"disagree with something. {listed[:2500]}\nFor each: narrow the text to what the records say, cite the record that "
-            "supports the rest, or make it uncertain. Where it disagrees with a current memory, settle that: update or correct the one "
-            "the sources are against, or keep one uncertain claim that says both sides. Then resubmit the whole pass. A claim that "
-            "still isn't fully supported will be saved as uncertain.")

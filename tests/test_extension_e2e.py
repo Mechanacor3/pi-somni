@@ -555,7 +555,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.prompt("/somni-dream")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         sent = json.dumps(self.upstream.requests[-1]["messages"])
-        self.assertIn("Privacy: don't write a sensitive detail", sent)
+        self.assertIn("Only these kinds of detail stay out of claims", sent)
         self.assertIn("I'm choosing to forget what you said about your health", json.dumps(self.pi.events))
         self.assertEqual(SomniMemory(store, "pi").load().claims, {})
         self.pi.prompt("/somni-redream")
@@ -566,7 +566,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.prompt("/somni-redream")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
-        self.assertIn("fine to keep, so keep it: allergies.", sent)
+        self.assertIn("even where that list covers them: allergies.", sent)
         memory = SomniMemory(store, "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.dreams[-1]["redreamed"], memory.skips()), (["t000001"], {}))
@@ -601,18 +601,21 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         self.assertEqual(conf.read_text(), 'index.bytes: 2048\nprivacy.keep: "allergies"\n')
         sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
-        self.assertIn("so keep it: allergies.", sent)
+        self.assertIn("even where that list covers them: allergies.", sent)
         self.assertIn("The user has just said that the detail left out of t000001 is to be kept: add it", sent)
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.skips(), memory.privacy_review()), ({}, []))
 
-    def test_a_claim_that_says_more_than_its_quote_is_sent_back_by_the_claim_check(self):
+    def test_a_claim_that_says_more_than_its_quote_is_saved_as_uncertain_and_settled_the_next_night(self):
         self.pi.close()
         claim = lambda text: {"op": "add", "text": text, "status": "verified", "salience": 3,  # noqa: E731
                               "evidence": [{"ref": "t000001", "quote": "the review moved to Friday"}]}
         submit = lambda text: [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [claim(text)]})})]  # noqa: E731
-        plans = plan_script({"Note: the review": [], "Dream pass.": [submit("The review is on Friday at 10."), submit("The review moved to Friday.")]})
+        fix = [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {**claim("The review moved to Friday."), "op": "correct", "claim_id": "n000001"}]})})]
+        plans = plan_script({"Note: the review": [], "Dream pass.": [submit("The review is on Friday at 10.")],
+                             "These claims are uncertain because": [fix]})
         verdicts = iter([{"claim": 1, "verdict": "partial", "reason": "No time is given."}, {"claim": 1, "verdict": "full"}])
 
         def script(body, index):
@@ -622,15 +625,15 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.upstream.script = script
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_CHECK_CLAIMS": "1"})
         self.pi.prompt("Note: the review moved to Friday")
-        self.pi.prompt("/somni-dream")
-        self.pi.read(lambda r: r.get("type") == "agent_settled")
-        first, second = [e for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"]
-        self.assertTrue(first["isError"])
-        self.assertIn("No time is given.", text_of(first["result"]["content"]))
-        self.assertFalse(second["isError"], second)
+        for night in range(2):
+            self.pi.prompt("/somni-dream")
+            self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual([e["isError"] for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"], [False, False])
+        self.assertIn("n000001: The review is on Friday at 10. [t000001] Doubt: No time is given.", json.dumps(self.upstream.requests))
         claims = SomniMemory(self.work / ".pi" / "somni", "pi").load().claims
-        self.assertEqual([(c["text"], c["status"], c["check"]) for c in claims.values()],
-                         [("The review moved to Friday.", "verified", {"verdict": "full"})])
+        self.assertEqual([(c["text"], c["status"], c["state"], c["check"]["verdict"]) for c in claims.values()],
+                         [("The review is on Friday at 10.", "uncertain", "superseded", "partial"),
+                          ("The review moved to Friday.", "verified", "active", "full")])
         asked = [r for r in self.upstream.requests if "You check an assistant's" in json.dumps(r["messages"][0])]
         self.assertEqual(len(asked), 2)
         self.assertFalse(asked[0].get("tools"), "a fresh look, without tools or the dreamer's conversation")
