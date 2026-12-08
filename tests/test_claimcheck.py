@@ -100,7 +100,7 @@ class ClaimCheck(unittest.TestCase):
         self.assertIn("rests on t000003 (ordinary_observation, 2026-01-05): USER: the deploy server is called heron", ask["prompt"])
         replacing = self.request("dream_check", {**new, "op": "update", "claim_id": "n000001"})["prompt"]
         self.assertNotIn("Current memory n000001", replacing, "the pass already settles it")
-        self.assertIn("It replaces, because things changed, the memory: The deploy server is called heron.", replacing)
+        self.assertIn("It replaces, because things changed, the verified memory: The deploy server is called heron.", replacing)
 
     def test_verdicts_reach_the_right_claims_when_some_are_personal(self):
         personal = self.make("personal")

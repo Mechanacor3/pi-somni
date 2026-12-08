@@ -20,11 +20,16 @@ SOURCES = 6  # records shown behind each of those
 MAX_REASON = 300
 
 SYSTEM = """You check an assistant's new memories before they are saved as verified. For each claim you see the records it \
-cites and nothing else. Judge only whether those records support the claim.
+cites and, if it replaces a memory, that memory. Judge only whether these support the claim.
 
 Answer with one JSON object: {"checks": [{"claim": 1, "verdict": "full"}, {"claim": 2, "verdict": "partial", "reason": "..."}]}
 with one entry per claim.
 - "full": the records say it, or it plainly follows from them. Fair paraphrase, and taking USER to be the user, count as support.
+  - Read the records together. Facts arrive in pieces, and people don't repeat what they said before: a later record about the same \
+thing fills in what an earlier one left open, and the earlier one holds until something changes it. A claim that joins the pieces is \
+supported. Pieces about different things don't join.
+  - What a verified memory says that the claim replaces counts like a record, as far as the new records leave it standing. The claim \
+may also say what was true, or believed, before.
   - The date beside a record is the day it was said. Words like "now", "tomorrow" and "this week" count from that day, so a claim \
 that names the day, week or month they point to is supported.
   - A claim may say less than the records, or say it more loosely. Judge what it says, not what it leaves open: don't ask for a \
@@ -101,7 +106,7 @@ def question(store, personal, operations, rivals, sources, known=()):
         for node in parents if op["op"] in ("correct", "update") else ():
             old = _resolve(store, personal, node, "claim")[1]
             if old:
-                lines.append(f"It {'replaces, because things changed,' if op['op'] == 'update' else 'corrects'} the memory: {old['text']}")
+                lines.append(f"It {'replaces, because things changed,' if op['op'] == 'update' else 'corrects'} the {old['status']} memory: {old['text']}")
         for item in evidence:
             _, record = _resolve(store, personal, item.get("ref"), "record")
             if not record:
