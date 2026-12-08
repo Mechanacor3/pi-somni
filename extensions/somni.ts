@@ -209,6 +209,11 @@ const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record dis
 	"information until a newer record changes it. ";
 
 /** Lasting preferences of the user's, listed first in every index. Kept in step with STANDING_GUIDE in somni/dream.py. */
+/** Shown after the index. Without it the agent goes along with a question that takes an outdated memory for granted. */
+const CHECK_GUIDE = "Before you rely on something you remember, or on something the question takes for granted, check it against " +
+	"what you learned about the user later: a newer detail may mean it has quietly stopped being true. If so, say so and answer " +
+	"for how things are now. If nothing newer bears on it, rely on it.";
+
 const STANDING_GUIDE = "Standing preferences: when the user says how they want work done in general (style, formatting, " +
 	"tools, conventions, how to report back; for example \"I like 2-space indents\" or \"always run the tests before you " +
 	"say it's done\"), or corrects the agent the same way more than once, add the claim with \"standing\": true, phrased " +
@@ -1375,7 +1380,12 @@ ${candidateGuide(candidates)}`;
 				await getBackend().request<Candidate[]>("action_candidates"),
 				await getBackend().request<Workbench>("action_workbench")) : "";
 			const focus = args?.trim() || "what will help in future sessions with this user and their work: their preferences and corrections, " +
-				"project facts and conventions, steps and checks that worked or failed, and chores that recur";
+				"project facts and conventions, steps and checks that worked or failed, and chores that recur. People rarely announce " +
+				"that something ended; they mention the new flat, the new shift, the cast on their leg, and what used to be true quietly " +
+				"stops being so. For each thing the user says about their own life now, look up (somni_recall) what older claims say " +
+				"about how they live, work and spend their time, and update every claim that can no longer be taken for granted, " +
+				"directly or because it depended on something that changed: say what was true, until about when, and what is probably " +
+				"so now. A different subject, a new interest beside an old one, or time passing is not a change";
 			// The night's dream starts from the day's unverified lessons, so it checks them and builds on them.
 			const lessons = DAYDREAM_CHILD ? [] : await getBackend().request<{ id: string; text: string; refs: string[] }[]>("day_lessons");
 			const dayGuide = lessons.length ? `Today's dream steps added these unverified claims while the work went on. Check ` +
@@ -1739,7 +1749,7 @@ ${candidateGuide(candidates)}`;
 			state.wordGuideShown = true;
 			guide = `\n\n${WORD_GUIDE}`;
 		}
-		return { message: { customType: "somni-index", content: notice + index + guide, display: false } };
+		return { message: { customType: "somni-index", content: `${notice}${index.trimEnd()}\n\n${CHECK_GUIDE}${guide}`, display: false } };
 	});
 
 	// A forked daydream keeps its session's prompt cache key, so its requests can reuse the session's cached prefix.
