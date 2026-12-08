@@ -24,8 +24,11 @@ cites and nothing else. Judge only whether those records support the claim.
 
 Answer with one JSON object: {"checks": [{"claim": 1, "verdict": "full"}, {"claim": 2, "verdict": "partial", "reason": "..."}]}
 with one entry per claim.
-- "full": the records say it, or it plainly follows from them. Fair paraphrase, leaving things out, working out a date from a \
-record's own date ("tomorrow"), and taking USER to be the user all count as support.
+- "full": the records say it, or it plainly follows from them. Fair paraphrase, and taking USER to be the user, count as support.
+  - The date beside a record is the day it was said. Words like "now", "tomorrow" and "this week" count from that day, so a claim \
+that names the day, week or month they point to is supported.
+  - A claim may say less than the records, or say it more loosely. Judge what it says, not what it leaves open: don't ask for a \
+unit, an exact day or a detail that the claim doesn't give.
 - "partial": some part of the claim isn't in the records: a name, number, date, cause, condition, or a scope wider than what \
 was said ("always", "every project"). Name the part that isn't supported.
 - "conflicting": the records contradict each other about it, or the claim contradicts a current memory shown with it. Say which \
