@@ -38,7 +38,6 @@ The privacy release: Somni still grows by itself, and you decide what it may not
 - A dream is no longer lost because the model left off the last closing brackets of its JSON.
 - A merge that can't be verified says what to do instead. Until now its two error messages sent the dream in circles.
 - A failed dream says what went wrong: the model provider, a tool, or Somni itself.
-- Evidence can name its kind, and one that lacks what it names says how to fix it.
 
 **Upgrading**
 - Nothing to convert. Somni 0.11.0 can still open and use a memory that 0.12.0 has written to, but doesn't know the privacy

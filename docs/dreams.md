@@ -21,8 +21,7 @@ updates and retractions keep their lineage. After a night dream, transcript reco
 - **Salience.** Dream guidance reserves salience 5 for up to two broadly useful claims per pass and uses 3 for an
   ordinary reusable lesson.
 - **Evidence.** Each citation names a transcript record and, for a verified claim, the exact `quote` or the stored image
-  (`image_sha256`) that shows it. It can also say its `kind` (`quote`, `image` or `record`); a `quote`
-  or `image` without one is refused with how to fix it.
+  (`image_sha256`) that shows it.
 - **Facts in pieces.** A name one day and that person's new job the next, a month and later the exact day: dreams are
   asked to keep one claim with every piece, not fragments.
 - **Hunches.** An `uncertain` claim can be a guess worth keeping. Dreams are asked to word it as a guess, say what it
@@ -43,6 +42,10 @@ verified, Somni makes one more model call, with your session's model. It sees ea
 cites, and none of the dream's own reasoning. It also sees up to two current memories on the same subject, with what each of them rests
 on, so that an old file copied twice doesn't outvote what you said.
 
+Records count together: a month said one week and the day said the next support "23 July". So does a verified memory that
+the claim replaces. For each claim the checker first names the part that is hardest to find and what gives it, and only then
+decides. A doubt about something the claim doesn't say, such as a year it leaves open, is dropped.
+
 | Verdict | Meaning | What happens |
 |---|---|---|
 | `full` | The records support all of it | Saved as verified |
@@ -52,7 +55,8 @@ on, so that an old file copied twice doesn't outvote what you said.
 
 The next `/somni-dream` sees what was doubted and why, and can settle it. Nothing is lost in between. `claims.md` in the vault shows the verdict and
 the reason. Claims a dream itself calls uncertain aren't checked, and a pass without verified claims makes no extra
-call. The checker is a model too, so it can be wrong in both directions. `dreams.check_claims: off` turns it off.
+call. The checker is a model too, so it can be wrong in both directions: now and then it marks
+a correctly joined fact as uncertain. `dreams.check_claims: off` turns it off.
 
 ### A backlog
 
