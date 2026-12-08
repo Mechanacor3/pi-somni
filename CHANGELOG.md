@@ -30,3 +30,113 @@ The privacy release: Somni still grows by itself, and you decide what it may not
 **Dreams**
 - A failed dream says what went wrong: the model provider, a tool, or Somni itself.
 - Evidence can name its kind, and a mismatch says how to fix it.
+
+**Upgrading**
+- Nothing to convert. Somni 0.11.0 can still open and use a memory that 0.12.0 has written to, but doesn't know the privacy
+  settings.
+- Masking starts now: earlier messages and memories are left as they are. `/somni-doctor` says how many look like they
+  hold a secret.
+
+## 0.11.0 (2026-12-07)
+
+Dreams keep more of what you tell them.
+
+- Two sources that disagree become one memory that says so, instead of two that contradict each other.
+- Facts that arrive in pieces, over several messages or sessions, are put together.
+- Dreams keep hunches as unverified memories. Independent hints add up; the same source repeated counts once.
+- Daydreams write down each lasting thing you say in passing.
+- A dream whose submission has a rejected part can fix it and try again, instead of losing that part. Quotes from formatted
+  tool output are matched to the original.
+- One pass can make up to 128 changes, so a busy day gets settled in one night.
+
+## 0.10.0 (2026-11-28)
+
+- **[The daily journal](docs/journal.md).** `/somni-journal` writes notes about one day from everything recorded that day, each
+  citing its source.
+- **[Example setups](docs/setups.md)** for a coding helper, a life coach and a game-playing agent.
+
+**Upgrading**
+- Interactive Pi now writes missing journal entries for recent days in the background, which uses your model.
+  `journal.auto: off` turns that off.
+
+## 0.9.0 (2026-11-28)
+
+- **Better search.** `somni_search` ranks by words instead of looking for the exact text. Double quotes keep an exact phrase.
+- **Search by meaning**, optional, with any OpenAI-compatible embeddings server, such as a small local model.
+- **`somni merge`** brings what another copy of a memory learned into this one. The next dream settles what both changed.
+- **`somni snapshot` and `somni restore`** move a whole memory as one file. There is a [guide for containers](docs/containers.md).
+- Dreams work through a backlog oldest first instead of skipping older messages. Pi's footer shows how long it has been
+  since the last dream.
+- Citing a record twice, or leaving the status out of an update, no longer costs a dream its work.
+
+## 0.8.0 (2026-11-26)
+
+- **[Outcomes](docs/outcomes.md).** `somni outcome` records what happened after the agent said it was done, from CI, a
+  reviewer or you. Dreams trust that over the agent's own account.
+- **Standing preferences.** Say once how you want work done, and it leads the index in every session.
+- **Personal memory.** Lessons about you go to `~/.somni` and follow you into every project.
+- **[Sharing](docs/sharing.md).** `/somni-share` turns what memory learned about a topic into a skill for other people, with the
+  evidence behind it. It refuses a draft with personal details and publishes nothing.
+- **Several Pi sessions on one memory.** Each records as you, and the last one out closes it.
+- Turns left undreamed when you quit are dreamed when the next session starts, if daydreams are on.
+
+**Upgrading**
+- Interactive Pi now creates `~/.somni`. `personal.path: none` turns personal memory off.
+
+## 0.7.0 (2026-11-24)
+
+- **[Memory over time](docs/memory-over-time.md).** Everything is dated. When the world changes, the old memory stays as
+  history instead of being marked wrong. Memories that aren't used slowly fade.
+- **Forgetting.** After a night dream, old messages keep only a short stub and the quotes memories rely on.
+- **Deep sleep.** `/somni-deepsleep` builds one action word by trying it with real tools you allow.
+- **Lighter daydreams.** They review only what is new, and can start from the session's own cached context
+  (`daydreams.fork`).
+- Sub-agents add what they saw to their parent's memory.
+- Removed: Chel rule learning, added in 0.3.0. It didn't help in our tests.
+
+**Upgrading**
+- Forgetting is on by default, after 30 days, and can't be undone. `memory.forget_after_days: 0` keeps everything.
+
+## 0.6.1 (2026-11-23)
+
+- A daydream's result is announced as soon as it is saved, without waiting for its process to exit.
+
+## 0.6.0 (2026-11-23)
+
+Includes the work of the 0.5.0 release candidates; there was no 0.5.0.
+
+- **[Daydreams](docs/long-sessions.md#daydreams-experimental)** (experimental): dreams that run beside a long session while it keeps
+  recording.
+- **[`somni.conf` and `/somni-doctor`](docs/settings.md).** Settings files for you and for each project, and an offline check.
+- **[Everyday-use guide](docs/everyday-use.md)** and the `somni-memory` skill.
+- **Action words** can carry their own tests, use each other, and show how their recent runs went.
+- **Sturdier dreams.** They see their remaining budget, get reasons they can act on, keep their reading when a provider error
+  cuts them off, and log failed attempts.
+- Wiki pages can be in folders. Long logs are split into sealed, checked parts.
+
+**Upgrading**
+- Wiki links are now ordinary markdown links. `wiki.link_style: wikilink` keeps Obsidian's `[[links]]`.
+
+## 0.4.0 (2026-11-21)
+
+- **[Action words](docs/action-words.md)** (experimental, off by default): a dream can turn a recurring series of tool calls into
+  one Python function that you can read and edit. Each is tested against recorded calls before it is saved, and runs through
+  Pi's own checks.
+
+## 0.3.0 (2026-11-20)
+
+- The memory index is ranked by what you ask.
+- Screenshots can be evidence, and Somni works better in scripted runs.
+- An interrupted write is recovered, and two sessions can't record over each other.
+- Optional Chel rule learning (removed in 0.7.0).
+
+## 0.2.0 (2026-11-18)
+
+- **[The wiki](docs/dreams.md).** Dreams gather memories into linked pages, also readable as an Obsidian vault.
+- Dreams can merge memories, raise important ones, and fill gaps.
+- First STATE-Bench results.
+
+## 0.1.0 (2026-11-18)
+
+- First packaged version: a Pi extension that records sessions, dreams them into memories that cite their evidence, and
+  shows the relevant ones in later sessions.

@@ -130,6 +130,10 @@ To measure it, we use the public STATE-Bench benchmark of multi-step service tas
 - One Pi session owns a store; others in the same directory, such as sub-agents, add their records beside it. See
   [several sessions on one memory](docs/long-sessions.md#several-sessions-on-one-memory).
 
+## Release notes
+
+What changed in each version, and what to know before upgrading: [CHANGELOG.md](CHANGELOG.md).
+
 ## Background and credits
 
 Somni implements the memory hierarchy described by Lance Martin in
