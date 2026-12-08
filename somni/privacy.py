@@ -74,7 +74,8 @@ def guide(env=None, skips=True):
             + (", unless it is off limits and not marked that way: retract those, with the reason \"privacy\"" if never else "") + ". "
             'For each record whose detail you leave out for this reason, also a reply that repeats it, add {"op":"skip",'
             f'"ref":"t000012","kind":"health"}} (kind: {", ".join(k for k in KINDS if k != "never" or never)}), without the '
-            "detail itself, and keep the rest of what that record says. "))
+            "detail itself, and keep the rest of what that record says. "
+            + (f"Don't skip what the user has allowed ({keep}): add it. " if keep else "")))
 
 
 def describe(kinds):

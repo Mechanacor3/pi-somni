@@ -368,6 +368,7 @@ class Guide(unittest.TestCase):
         self.assertNotIn("never", plain.split("kind:")[1])
         told = guide({"SOMNI_PRIVACY_KEEP": "my\nallergies", "SOMNI_PRIVACY_NEVER": "my divorce"})
         self.assertIn("The user has allowed these, so keep them like any other fact, even where that list covers them: my allergies.", told)
+        self.assertTrue(told.endswith("Don't skip what the user has allowed (my allergies): add it. "))
         self.assertIn("off limits, whatever else is said here: my divorce.", told)
         self.assertIn("never", told.split("kind:")[1])
         self.assertNotIn("skip", guide({}, skips=False))
