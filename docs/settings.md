@@ -23,6 +23,10 @@ lists, `{a: 1}` maps, quoted strings, and `|` or `>` blocks for long text. A mis
 type, or a section used as a setting is reported with its file and line, and that setting keeps its previous value.
 Pi warns about these at session start.
 
+A project's file can arrive with a cloned repository, and Somni reads it before you have said whether you trust the
+project. So the settings marked "Your own file only" below are ignored there, with a warning: they choose a program to
+run, or where your memory is kept or sent. (A project may still turn personal memory off with `personal.path: none`.) Set them in your own file, in `SOMNI_CONFIG`'s file or in the environment.
+
 `/somni-doctor` (or `/somni-doctor all`) checks everything offline, without a model call. The same check runs outside
 Pi as `bin/somni doctor` from the package directory, and `--json` gives a machine-readable report. It shows:
 - the config files it read, and each problem with its file and line;
@@ -43,10 +47,10 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `store.path` | `SOMNI_WORKSPACE` | `.pi/somni` | Where the memory store lives. Relative paths are relative to the directory Pi starts in |
 | `store.subject` | `SOMNI_SUBJECT` | `pi` | Identity bound into the store's manifest |
 | `store.record` | `SOMNI_RECORD` | on | Record sessions automatically. `false` keeps memory retrieval but records nothing (a testbed driver may record instead) |
-| `store.python` | `SOMNI_PYTHON` | `python3` | Interpreter for the backend. The config files themselves are read with `SOMNI_PYTHON` from the environment, or `python3` |
-| `personal.path` | `SOMNI_PERSONAL` | `auto` | Your personal memory, shared by every project: lessons about you (preferences, how you work) that dreams file there instead of the project's store. `auto` is `~/.somni` in interactive Pi and off in scripted runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere |
+| `store.python` | `SOMNI_PYTHON` | `python3` | Interpreter for the backend. The config files themselves are read with `SOMNI_PYTHON` from the environment, or `python3`. Your own file only |
+| `personal.path` | `SOMNI_PERSONAL` | `auto` | Your personal memory, shared by every project: lessons about you (preferences, how you work) that dreams file there instead of the project's store. `auto` is `~/.somni` in interactive Pi and off in scripted runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere. Your own file only |
 | `personal.never_share` | `SOMNI_NEVER_SHARE` | none | Comma-separated names that `/somni-share` must never write, such as your name, your team's or a client's. Your username, the machine's name and your git name and email are refused anyway |
-| `privacy.keep` | `SOMNI_PRIVACY_KEEP` | nothing sensitive | Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See [Privacy](privacy.md). Read from your own file only, not from a project's |
+| `privacy.keep` | `SOMNI_PRIVACY_KEEP` | nothing sensitive | Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See [Privacy](privacy.md). Read from your own file only, not from a project's. Your own file only |
 | `privacy.never` | `SOMNI_PRIVACY_NEVER` | secrets only | Things Somni must not remember even if asked, in your own words. A project's file can add to this list |
 | `index.bytes` | `SOMNI_INJECT_BYTES` | `4096` | Size of the memory index injected before each prompt (256–8192) |
 | `recording.tool_result_bytes` | `SOMNI_TOOL_RESULT_BYTES` | `4096` | Tool result text kept per record, in UTF-8 bytes (512–8000) |
@@ -65,7 +69,7 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `dreams.lenient_image_evidence` | `SOMNI_LENIENT_IMAGE_EVIDENCE` | off | Keep a citation's `{ref}` when only its image is wrong, downgrading the claim to uncertain if needed |
 | `memory.forget_after_days` | `SOMNI_FORGET_AFTER_DAYS` | `30` | After a night dream, transcript records older than this keep only a stub: the start of their text, the quotes claims cite, and their place in the hash chain. See [Memory over time](memory-over-time.md). `0` keeps every record in full, and so does a value that isn't a number of days (0–36500) |
 | `memory.decay` | `SOMNI_MEMORY_DECAY` | `0.5` | How fast a claim fades when it isn't seen or used: the decay rate in ACT-R's base-level activation. `0` ranks claims by how often they were used, ignoring time (0–1) |
-| `search.embeddings_url` | `SOMNI_EMBEDDINGS_URL` | `` | An OpenAI-compatible embeddings endpoint (`http://127.0.0.1:8091/v1/embeddings` for a local llama.cpp server). `somni_search` then ranks by meaning as well as words; `somni embed` builds the cache ahead. Empty: words only |
+| `search.embeddings_url` | `SOMNI_EMBEDDINGS_URL` | `` | An OpenAI-compatible embeddings endpoint (`http://127.0.0.1:8091/v1/embeddings` for a local llama.cpp server). `somni_search` then ranks by meaning as well as words; `somni embed` builds the cache ahead. Empty: words only. Your own file only |
 | `search.embeddings_model` | `SOMNI_EMBEDDINGS_MODEL` | `` | The model name sent to that endpoint |
 | `search.embeddings_query_prefix` | `SOMNI_EMBEDDINGS_QUERY_PREFIX` | `` | Text put before each search query, for models trained with one (bge: `Represent this sentence for searching relevant passages: `) |
 | `search.embeddings_cache` | `SOMNI_EMBEDDINGS_CACHE` | embeddings.sqlite beside the store | The SQLite file holding vectors, outside the store's hash chain; copies of a store can share one |
@@ -86,7 +90,7 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `daydreams.prompt_bytes` | `SOMNI_DAYDREAM_PROMPT_BYTES` | `16384` | Size of the record listing in a daydream's prompt, newest first. Tool results appear as one-line stubs the daydream can read in full with `somni_search "t000123"` (2048–131072) |
 | `daydreams.max_reads` | `SOMNI_DAYDREAM_MAX_READS` | `6` | Somni evidence reads per daydream (at most `dreams.max_reads`) (1–64) |
 | `daydreams.focus` | `SOMNI_DAYDREAM_FOCUS` | lessons from the newest records: what you said, facts found, steps that worked or failed | Focus text passed to the daydream's `/somni-dream` |
-| `daydreams.command` | `SOMNI_DAYDREAM_COMMAND` | the running Pi | Command used to start the daydream's Pi |
+| `daydreams.command` | `SOMNI_DAYDREAM_COMMAND` | the running Pi | Command used to start the daydream's Pi. Your own file only |
 | `journal.auto` | `SOMNI_JOURNAL` | `auto` | Write the [daily journal](journal.md) in the background for recent past days that have none. `auto` does it in interactive Pi, `on` in every mode, `off` leaves it to `/somni-journal` |
 | `journal.catch_up_days` | `SOMNI_JOURNAL_CATCH_UP_DAYS` | `3` | How many of the most recent past days with records the background catch-up looks at (1–31) |
 | `journal.timeout_seconds` | `SOMNI_JOURNAL_TIMEOUT_SECONDS` | `600` | Stop a background journal pass that runs longer (30–7200) |

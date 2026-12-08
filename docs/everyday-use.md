@@ -154,6 +154,7 @@ llama-server -m bge-small-en-v1.5-f16.gguf --embeddings --host 127.0.0.1 --port 
 ```
 
 ```yaml
+# ~/.config/somni/somni.conf (a project's file can't set the address)
 search:
   embeddings_url: http://127.0.0.1:8091/v1/embeddings
   embeddings_query_prefix: "Represent this sentence for searching relevant passages: "

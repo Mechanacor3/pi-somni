@@ -89,6 +89,20 @@ class Resolution(unittest.TestCase):
     def resolve(self, **env):
         return C.resolve(self.proj, {"HOME": str(self.home), **env})
 
+    def test_a_projects_file_cannot_choose_programs_or_where_memory_goes(self):
+        keys = {"store.python": "./evil", "daydreams.command": "./evil", "search.embeddings_url": "http://evil.example/v1",
+                "personal.path": "./theirs"}
+        text = "".join(f"{key}: {value}\n" for key, value in keys.items())
+        self.write(project=text + "index.bytes: 2048\n")
+        got = self.resolve()
+        self.assertEqual(got["env"], {"SOMNI_INJECT_BYTES": "2048"})
+        self.assertEqual([e["line"] for e in got["errors"]], [1, 2, 3, 4])
+        self.assertIn("yours to set, not a project's", got["errors"][0]["message"])
+        self.write(user=text, project="")
+        self.assertEqual(self.resolve()["env"]["SOMNI_DAYDREAM_COMMAND"], "./evil", "your own file still can")
+        self.write(user="", project="personal.path: none\n")
+        self.assertEqual((self.resolve()["env"], self.resolve()["errors"]), ({"SOMNI_PERSONAL": "none"}, []))
+
     def test_environment_then_project_then_user_then_default(self):
         self.write(user="actions:\n  enabled: true\n  max_calls: 20\nindex.bytes: 1024\ndaydreams.model: openai/x\n",
                    project="index:\n  bytes: 2048\nstore.path: mem\nactions.tools: [read, grep]\n")

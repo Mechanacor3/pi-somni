@@ -63,11 +63,11 @@ SETTINGS = (
             "(a testbed driver may record instead)"),
     Setting("store.python", "SOMNI_PYTHON", "str", "python3",
             "Interpreter for the backend. The config files themselves are read with `SOMNI_PYTHON` from the "
-            "environment, or `python3`"),
+            "environment, or `python3`", own=True),
     Setting("personal.path", "SOMNI_PERSONAL", "str", "auto",
             "Your personal memory, shared by every project: lessons about you (preferences, how you work) that dreams "
             "file there instead of the project's store. `auto` is `~/.somni` in interactive Pi and off in scripted "
-            "runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere"),
+            "runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere", own=True),
     Setting("personal.never_share", "SOMNI_NEVER_SHARE", "str", "",
             "Comma-separated names that `/somni-share` must never write, such as your name, your team's or a "
             "client's. Your username, the machine's name and your git name and email are refused anyway",
@@ -123,7 +123,7 @@ SETTINGS = (
     Setting("search.embeddings_url", "SOMNI_EMBEDDINGS_URL", "str", "",
             "An OpenAI-compatible embeddings endpoint (`http://127.0.0.1:8091/v1/embeddings` for a local llama.cpp "
             "server). `somni_search` then ranks by meaning as well as words; `somni embed` builds the cache ahead. "
-            "Empty: words only"),
+            "Empty: words only", own=True),
     Setting("search.embeddings_model", "SOMNI_EMBEDDINGS_MODEL", "str", "", "The model name sent to that endpoint"),
     Setting("search.embeddings_query_prefix", "SOMNI_EMBEDDINGS_QUERY_PREFIX", "text", "",
             "Text put before each search query, for models trained with one (bge: `Represent this sentence for "
@@ -172,7 +172,7 @@ SETTINGS = (
     Setting("daydreams.focus", "SOMNI_DAYDREAM_FOCUS", "text", "", "Focus text passed to the daydream's `/somni-dream`",
             default_text="lessons from the newest records: what you said, facts found, steps that worked or failed"),
     Setting("daydreams.command", "SOMNI_DAYDREAM_COMMAND", "str", "", "Command used to start the daydream's Pi",
-            default_text="the running Pi"),
+            default_text="the running Pi", own=True),
     Setting("journal.auto", "SOMNI_JOURNAL", "enum", "auto",
             "Write the [daily journal](journal.md) in the background for recent past days that have none. `auto` does "
             "it in interactive Pi, `on` in every mode, `off` leaves it to `/somni-journal`",
@@ -575,7 +575,7 @@ def resolve(cwd=None, env=None):
                 errors.append({"file": str(path), "line": line, "message": message})
                 continue
             setting = BY_KEY[key]
-            if setting.own and label == "project":
+            if setting.own and label == "project" and not (key == "personal.path" and value == "none"):  # off is always fine
                 errors.append({"file": str(path), "line": line, "message": f"{key} is yours to set, not a project's: put it "
                                f"in {config_files(cwd, env)[0][1]}"})
                 continue
@@ -706,7 +706,8 @@ def table():
         else:
             default = f"`{s.default}`"
         rng = f" ({_num(s.low)}–{_num(s.high)})" if s.low is not None else ""
-        rows.append(f"| `{s.key}` | `{s.env}` | {default} | {s.help.replace('|', chr(92) + '|')}{rng} |")
+        own = ". Your own file only" if s.own else ""
+        rows.append(f"| `{s.key}` | `{s.env}` | {default} | {s.help.replace('|', chr(92) + '|')}{rng}{own} |")
     for name, meaning in ENV_ONLY.items():
         rows.append(f"| | `{name}` | unset | {meaning} |")
     return "\n".join(rows) + "\n"
