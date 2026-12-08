@@ -175,6 +175,7 @@ const DREAM_RECORD_BYTES = Number.isInteger(configuredDreamRecordBytes) ? Math.m
 const configuredDreamRecords = Number(process.env.SOMNI_DREAM_RECORDS ?? 120);
 const DREAM_RECORDS = Number.isInteger(configuredDreamRecords) ? Math.min(120, Math.max(1, configuredDreamRecords)) : 120;
 const DREAM_MAX_PASSES = Math.floor(envNumber("SOMNI_DREAM_MAX_PASSES", 4, 1, 50));
+const CHECK_CLAIMS = !["0", "false", "off", "no"].includes((process.env.SOMNI_CHECK_CLAIMS ?? "1").toLowerCase());
 const DREAM_STATUS = !["0", "false", "off", "no"].includes((process.env.SOMNI_DREAM_STATUS ?? "1").toLowerCase());
 const DIGEST_TOOLS = new Set((process.env.SOMNI_DIGEST_TOOLS ?? "stream_read").split(",").map((name) => name.trim()));
 const MAX_IMAGE_INPUT = 4 * 1024 * 1024;
@@ -326,6 +327,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
+	sentBack?: boolean; // the claim check returned this pass once; next time it only marks what it doubts
 	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
 	redreamed?: string[]; // records skipped for privacy under an earlier setting, looked at again
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
@@ -359,7 +361,7 @@ const day = {
 	before: undefined as string | undefined, // the last pass when the running daydream started
 	announced: undefined as string | undefined, // the live pass whose notice is already queued
 	forkBroken: false, // a forked daydream failed, so this session's daydreams start cold
-	lessons: "", // the claims the announced pass added, shown to the model with its notice
+	lessons: undefined as Promise<string> | undefined, // the claims the announced pass added, shown to the model with its notice
 	catchUp: false, // the running or last daydream reviews turns an earlier session left undreamed
 };
 const journalJob = {
@@ -683,6 +685,46 @@ export default function (pi: ExtensionAPI) {
 		if (run.result?.action_count && lastCtx) await registerWords(lastCtx);
 	}
 
+	/**
+	 * The claim check: a fresh model call that sees a pass's verified claims beside the records they cite, and nothing of
+	 * the dreamer's reasoning. Returns its reply, "" if it couldn't be had (the claims are then saved as not checked), or
+	 * undefined when there is nothing to check.
+	 */
+	async function checkClaims(pass: object, ctx: any, signal?: AbortSignal) {
+		if (!CHECK_CLAIMS || !ctx?.model || typeof ctx.modelRegistry?.streamSimple !== "function") return undefined;
+		const ask = await getBackend().request<{ n: number; system: string; prompt: string; images: { ref: string; sha256: string }[] }>("dream_check", pass);
+		if (!ask.n) return undefined;
+		const content: (TextContent | ImageContent)[] = asText(ask.prompt);
+		for (const { ref, sha256 } of ask.images) {
+			const image = await getBackend().request<ImageContent>("image", { ref, sha256 }).catch(() => undefined);
+			if (image) content.push(...asText(`Image for [${ref}]`), image);
+		}
+		for (let attempt = 1; attempt <= 2 && !signal?.aborted; attempt++) {
+			try {
+				const reply = await ctx.modelRegistry.streamSimple(ctx.model,
+					{ systemPrompt: ask.system, messages: [{ role: "user", content, timestamp: Date.now() }] },
+					{ signal, ...(ctx.thinkingLevel && ctx.thinkingLevel !== "off" ? { reasoning: ctx.thinkingLevel } : {}) }).result();
+				addUsage(reply.usage);
+				const text = (reply.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
+				if (reply.stopReason !== "error" && reply.stopReason !== "aborted" && text.includes("{")) return text as string;
+			} catch {
+				// Tried once more, then saved as not checked: the dream's own work isn't lost to a failed check.
+			}
+		}
+		if (signal?.aborted) throw new Error("the dream was stopped while its claims were being checked; nothing was committed");
+		return "";
+	}
+
+	function addUsage(usage: any) {
+		if (!usage) return;
+		const total = state.usage;
+		for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) {
+			total[key] += Number.isFinite(usage[key]) ? usage[key] : 0;
+		}
+		total.cost += Number.isFinite(usage.cost?.total) ? usage.cost.total : 0;
+		total.calls += 1;
+	}
+
 	/** Why a dream committed nothing, for the store's dream_failures log. */
 	function failureOf(run: DreamRun, error: Error): Failure {
 		if (run.providerError) return { cause: "provider_error", detail: run.providerError, category: "api_error", stage: "model" };
@@ -907,9 +949,8 @@ export default function (pi: ExtensionAPI) {
 					const notice = livePassNotice(pass);
 					if (!notice) return done();
 					day.notice = notice;
-					const lessons = await passLessons(pass);
-					// A turn may have started meanwhile and shown the notice; then its lessons arrive too late for it.
-					if (day.notice === notice) day.lessons = lessons;
+					day.lessons = passLessons(pass); // a turn that starts now waits for them
+					await day.lessons;
 					done();
 					notify(ctx, notice);
 					// A catch-up facing a long backlog reviews its oldest part; the next one continues.
@@ -1303,14 +1344,14 @@ ${candidateGuide(candidates)}`;
 			(ACTIONS ? " With action words enabled, define_action/revise_action/retire_action operations are also accepted." : "") +
 			" Rejected operations are listed with reasons; fix them and resubmit if attempts remain.",
 		parameters: Type.Object({ proposal_json: Type.String() }),
-		async execute(_id: string, params: { proposal_json: string }) {
+		async execute(_id: string, params: { proposal_json: string }, signal: AbortSignal | undefined, _update: unknown, ctx: any) {
 			const backend = requireWriteAccess();
 			const run = state.dream;
 			if (!run) throw new Error("dreaming is only allowed during /somni-dream or /somni-wiki");
 			if (run.result || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
-				const out = await backend.request<DreamResult>("dream", {
+				const pass = {
 					proposal_json: params.proposal_json,
 					// While attempts remain, a pass with a rejected operation commits nothing and comes back with every
 					// reason, so the dream can fix it. The last attempt commits what is valid.
@@ -1319,13 +1360,23 @@ ${candidateGuide(candidates)}`;
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
 					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [] } : {}),
-					// A daydream worker reports what it spent up to this submission; it lands on the live pass.
-					...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
 					...(ACTIONS ? {
 						tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
 						action_allow: ACTION_ALLOW ?? null,
 					} : {}),
-				});
+				};
+				const reply = await checkClaims(pass, ctx, signal);
+				const sendBack = reply !== undefined && !run.sentBack && run.submissions < DREAM_MAX_SUBMISSIONS;
+				let out: DreamResult;
+				try {
+					out = await backend.request<DreamResult>("dream", { ...pass,
+						// What the check spent belongs to the pass too.
+						...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
+						...(reply === undefined ? {} : { claim_check: reply, send_back: sendBack }) });
+				} catch (error) {
+					if ((error as Error).message.startsWith("nothing committed yet: a second look")) run.sentBack = true;
+					throw error;
+				}
 				run.result = out;
 				return { content: asText(out), details: out };
 			} catch (error) {
@@ -1487,7 +1538,11 @@ ${candidateGuide(candidates)}`;
 				`Both copies changed these claims. Settle each with the evidence: keep the one the records support ` +
 				`(correct or retract the other), merge them if both hold, or update one if the world changed between them.\n` +
 				`${conflicts.map((c) => `- ${c.ours.id}: ${c.ours.text}` + (c.theirs ? `\n  vs ${c.theirs.id}: ${c.theirs.text}` : ` (${c.detail})`)).join("\n")}\n\n` : "";
-			const prompt = dayGuide + mergeGuide + `Dream pass. Review these transcript records and call somni_dream once with a proposal ` +
+			const unchecked = DAYDREAM_CHILD || !CHECK_CLAIMS ? [] : await getBackend().request<{ id: string; text: string; refs: string[] }[]>("unchecked_claims");
+			const uncheckedGuide = unchecked.length ? "These claims are uncertain only because the check on their evidence couldn't run. " +
+				"Where the records support all of one, correct it to verified with exact quotes and the same text.\n" +
+				`${unchecked.map((c) => `- ${c.id}: ${c.text} [${c.refs.join(", ")}]`).join("\n")}\n\n` : "";
+			const prompt = dayGuide + uncheckedGuide + mergeGuide + `Dream pass. Review these transcript records and call somni_dream once with a proposal ` +
 				`covering all of them: settle any claims listed below, and add what the records teach that no claim holds yet ` +
 				`(add/correct/update/merge/retract claims; use an empty operations array if nothing should change). ` +
 				`For 'verified', cite an exact quote from the record or cite a screenshot you viewed as ` +
@@ -1774,14 +1829,7 @@ ${candidateGuide(candidates)}`;
 		if (run && event.message?.role === "assistant" && event.message.stopReason === "error") {
 			run.providerError = String(event.message.errorMessage ?? "provider error").slice(0, 500);
 		}
-		const usage = event.message?.role === "assistant" ? event.message.usage : undefined;
-		if (!usage) return;
-		const total = state.usage;
-		for (const key of ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const) {
-			total[key] += Number.isFinite(usage[key]) ? usage[key] : 0;
-		}
-		total.cost += Number.isFinite(usage.cost?.total) ? usage.cost.total : 0;
-		total.calls += 1;
+		if (event.message?.role === "assistant") addUsage(event.message.usage);
 	});
 
 	/** Say it once when a secret was kept out of memory, and where it still is. */
@@ -1916,17 +1964,19 @@ ${candidateGuide(candidates)}`;
 				// The exit handler skips a pass announced here, so the user's notice is shown here too.
 				if (day.notice) {
 					notify(ctx, day.notice);
-					day.lessons = await passLessons(pass);
+					day.lessons = passLessons(pass);
 				}
 			} catch {
 				// The worker's exit handler reports it instead.
 			}
 		}
-		const lessons = day.notice && day.lessons ? `\nWhat this dream step added to memory (unverified claims until the night's ` +
-			`dream checks them):\n${day.lessons}` : "";
-		const notice = day.notice ? `${day.notice}${lessons}\n\n` : "";
+		const { notice: announced, lessons: pending } = day;
 		day.notice = "";
-		day.lessons = "";
+		day.lessons = undefined;
+		const added = announced && await pending;
+		const lessons = added ? `\nWhat this dream step added to memory (unverified claims until the night's ` +
+			`dream checks them):\n${added}` : "";
+		const notice = announced ? `${announced}${lessons}\n\n` : "";
 		if (!/^-(?: (?:p:)?n\d{6} | page `| word `)/m.test(index)) {
 			return notice ? { message: { customType: "somni-index", content: notice.trim(), display: false } } : undefined;
 		}

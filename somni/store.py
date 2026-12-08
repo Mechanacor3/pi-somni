@@ -1382,6 +1382,7 @@ class SomniMemory:
                     raise MemoryError("invalid or duplicate claim event")
                 cls._validate_claim(claim, transcript, claims)
                 claims[claim["id"]] = {**claim, "state": "active", **({"created_at": event["at"]} if "at" in event else {}),
+                                       **({"check": event["check"]} if isinstance(event.get("check"), dict) else {}),
                                        **cls._insisted(claim, claims, event.get("insisted") is True)}
                 replaced = claim.get("replaces")
                 if replaced:
@@ -1700,6 +1701,10 @@ class SomniMemory:
         for cid, c in sorted(claims.items()):
             cl += [f"## {cid}", "", f"{c['text']}", "",
                    f"- state: {c['state']}; status: {c['status']}; salience: {c['salience']}"]
+            if c.get("check"):
+                verdict = {"full": "the evidence supports all of it", "partial": "the evidence supports part of it",
+                           "conflicting": "something disagrees with it"}.get(c["check"].get("verdict"), "not checked yet")
+                cl.append(f"- second look: {verdict}" + (f". {c['check']['reason']}" if c["check"].get("reason") else ""))
             if c.get("run_labels"):
                 cl.append("- runs: " + ", ".join(c["run_labels"]))
             if c.get("tags"):
@@ -2229,7 +2234,7 @@ class SomniMemory:
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
               snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
-              redreamed=(), insisted=()):
+              redreamed=(), insisted=(), checks=None, dry=False):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2253,6 +2258,9 @@ class SomniMemory:
 
         ``redreamed`` lists records an earlier pass skipped for privacy that this one looked at again. ``insisted`` lists
         those of them whose detail the user said to keep whatever the settings say, or is True for a note they insisted on.
+
+        ``checks`` is {operation index: verdict} from the claim check (claimcheck.py): a claim without full support is saved
+        as uncertain, with the verdict. ``dry`` validates the pass and saves nothing.
         """
         if not isinstance(proposal, dict) or proposal.get("schema") != SCHEMA or set(proposal) != {"schema", "operations"}:
             raise MemoryError(f'a dream proposal is exactly {{"schema": {SCHEMA}, "operations": [...]}}; '
@@ -2265,6 +2273,9 @@ class SomniMemory:
                               "Keep the most useful ones")
         self.load()
         operations = [self._mask_operation(operation, insisted is True) for operation in operations]
+        checks = checks or {}
+        operations = [{**op, "status": "uncertain"} if i in checks and checks[i]["verdict"] != "full" else op
+                      for i, op in enumerate(operations)]
         proposal = {**proposal, "operations": operations}
         usage = _usage(usage)
         proposal_bytes = canonical(proposal).encode("utf-8")
@@ -2298,12 +2309,17 @@ class SomniMemory:
                 listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
                 raise MemoryError(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
                                   f"Fix them and resubmit the whole pass. {listed[:1500]}")
+            if dry:
+                return None
+            refused = {r["index"] for r in rejected}  # every other operation prepared exactly one change, in order
+            kept = [i for i in range(len(operations)) if i not in refused]
+            checked = {body["id"]: checks[i] for i, (op, body) in zip(kept, prepared) if op == "add" and i in checks}
             # Sleep prunes: a night pass forgets old raw detail. It lists each stub's hash, then the stubs are written.
             night = snapshot is None and (actions or {}).get("author", "dream") == "dream"
             forget = self._plan_forgetting(prepared) if night else {}
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
                                author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
-                               backlog=backlog, redreamed=redreamed,
+                               backlog=backlog, redreamed=redreamed, checks=checked,
                                insisted={body["id"] for op, body in prepared if op == "add" and (insisted is True or any(
                                    item["ref"] in insisted for item in body["evidence"]))},
                                downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
@@ -2560,8 +2576,8 @@ class SomniMemory:
         return next_claim
 
     def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
-                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=()):
-        """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
+                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=(), checks=None):
+        """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway, ``checks`` {ID: verdict}. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
         words = [body for op, body in prepared if op == "action"]
@@ -2591,7 +2607,8 @@ class SomniMemory:
             note_seq += 1
             event = {"schema": SCHEMA, "seq": note_seq, "op": op, "at": at,
                      "prev_sha256": notes_head, **_salt(), **({"claim": body} if op == "add" else body),
-                     **({"insisted": True} if op == "add" and body["id"] in insisted else {})}
+                     **({"insisted": True} if op == "add" and body["id"] in insisted else {}),
+                     **({"check": checks[body["id"]]} if checks and op == "add" and body["id"] in checks else {})}
             note_events.append(event)
             notes_head = sha(event)
         pass_number = self.state["dream_count"] + 1
@@ -2750,6 +2767,20 @@ class SomniMemory:
             raise MemoryError("claim ids must be a list of up to 64 strings")
         return [{"id": i, "text": c["text"], "status": c["status"], "refs": [e["ref"] for e in c["evidence"]]}
                 for i in ids if (c := self.claims.get(i)) and c["state"] == "active"]
+
+    def rivals(self, text, limit=2):
+        """Active claims on the same subject as ``text``: they share at least a third of its words, or three of them."""
+        words = set(_terms(text))
+        active = [claim for claim in self.claims.values() if claim["state"] == "active"]
+        docs = [_terms(claim["text"]) for claim in active]
+        near = [(doc, claim) for doc, claim in zip(docs, active) if len(words & set(doc)) >= min(3, max(1, (len(words) + 2) // 3))]
+        return [claim for _, claim in _bm25([doc for doc, _ in near], [claim for _, claim in near], text)[:limit]]
+
+    def unchecked_claims(self, limit=12):
+        """Claims saved as uncertain only because the claim check couldn't run: tonight's dream may submit them again."""
+        ids = [claim["id"] for claim in self.claims.values() if claim["state"] == "active"
+               and claim.get("check", {}).get("verdict") == "not_checked"]
+        return self.claims_by_id(ids[-limit:])
 
     def day_lessons(self, limit=64):
         """Unverified claims that daydreams added since the last offline dream: tonight's dream checks them."""
@@ -3802,6 +3833,18 @@ def _privacy_module():
     return privacy
 
 
+def _claimcheck_module():
+    _action_module()  # puts the package on sys.path
+    from somni import claimcheck
+    return claimcheck
+
+
+def _trace_module():
+    _action_module()  # puts the package on sys.path
+    from somni import trace
+    return trace
+
+
 def _share_module():
     _action_module()  # puts the package on sys.path
     from somni import share
@@ -3822,7 +3865,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         raise MemoryError("a daydream may only read memory and submit its pass")
     # A second Pi on the store may append records: a contributor (such as a sub-agent) or a peer (another session of
     # the user's, which may also save notes). The owner keeps the phase, dreams and the wiki.
-    if method in {"phase", "record", "note", "dream", "recent", "wiki", "journal"} and not writable \
+    if method in {"phase", "record", "note", "dream", "dream_check", "recent", "wiki", "journal"} and not writable \
             and not (contributor and method == "record") and not (peer and method == "note"):
         raise MemoryError("Somni memory changes require the session that owns recording")
     if method == "phase":
@@ -3866,7 +3909,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             raise MemoryError('scope is "personal" or "project"')
         return memory.add_note(args["text"], args["status"], args["evidence"], args["salience"], gist=args.get("gist"),
                                standing=args.get("standing", False), insisted=args.get("insisted") is True)
-    elif method == "dream":
+    elif method in ("dream", "dream_check"):  # dream_check validates the pass and returns what the claim check should ask
         proposal = args["proposal_json"]
         if not isinstance(proposal, str) or len(proposal.encode()) > MAX_INPUT_BYTES:
             raise MemoryError("dream proposal exceeds byte limit")
@@ -3885,7 +3928,32 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             if type(through) is not int or not 0 < through <= memory.load().state["transcript_count"]:
                 raise MemoryError("through must be a transcript count")
             live = through
-        dream, layered = _dream_layered(memory, personal if daydream is None else None, parsed, partial=True,
+        both = personal if daydream is None else None
+        checks = None
+        if method == "dream_check" or "claim_check" in args:
+            C = _claimcheck_module()
+            operations = parsed.get("operations") if isinstance(parsed, dict) else None
+            operations = operations if isinstance(operations, list) else []
+            if both is not None:
+                both.load()
+            passed = memory.__dict__.setdefault("_checks_passed", set())
+            asked = _claim_question(memory, both, operations, passed)
+            if method == "dream_check":
+                if asked["numbers"]:  # don't spend a model call on a pass that will be refused anyway
+                    mine = [op for op in operations if not _is_personal(op)]
+                    memory.dream({**parsed, "operations": [{k: v for k, v in op.items() if k != "scope"} if isinstance(op, dict) else op
+                                                           for op in mine]}, partial=True, check=args.get("check") is True,
+                                 allow_empty=True, viewed_images=viewed, actions=options, dry=True,
+                                 snapshot=daydream if daydream is not None else live, lenient_images=args.get("lenient_images") is True)
+                return {"n": len(asked["numbers"]), "system": C.SYSTEM, "prompt": asked["prompt"], "images": asked["images"]}
+            checks = C.answers(args["claim_check"], asked["numbers"])
+            checks = {i: {**v, **({"reason": memory._mask(v["reason"])} if "reason" in v else {})} for i, v in checks.items()}
+            passed.update(C.key(operations[i]) for i, v in checks.items() if v["verdict"] == "full")
+            if args.get("send_back") is True and (message := C.send_back(checks, operations)):
+                raise MemoryError(message)
+            checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
+                           if i not in checks and isinstance(op, dict) and C.key(op) in passed})
+        dream, layered = _dream_layered(memory, both, parsed, partial=True, **({"checks": checks} if checks else {}),
                                         check=args.get("check") is True,
                                         allow_empty=True, viewed_images=viewed, actions=options,
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
@@ -3895,6 +3963,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                             "insisted": _redreamed(memory, args.get("once") or [])} if args.get("redreamed") else {}),
                                         **({"backlog": True} if through is not None else {}))
         memory.clear_dream_cache()
+        memory.__dict__.pop("_checks_passed", None)
         summary = {**dream, **_dream_summary(dream)}
         if layered:
             mine = layered["personal"]
@@ -3914,6 +3983,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         return memory.load().search(query, args["limit"])
     elif method == "claims":
         return memory.load().claims_by_id(args.get("ids", []))
+    elif method == "unchecked_claims":
+        return memory.load().unchecked_claims()
     elif method == "day_lessons":
         return memory.load().day_lessons()
     elif method == "merge_conflicts":
@@ -4323,6 +4394,24 @@ def _strip_personal(value):
     return value
 
 
+def _is_personal(op):
+    if not isinstance(op, dict):
+        return False
+    targets = [op.get("claim_id"), *(op["claim_ids"] if isinstance(op.get("claim_ids"), list) else [])]
+    return op.get("scope") == "personal" or any(isinstance(t, str) and t.startswith(PERSONAL) for t in targets)
+
+
+def _claim_question(memory, personal, operations, passed):
+    """What the claim check asks about these operations. The trace graph is built once per store, and only when needed."""
+    T, graphs = _trace_module(), {}
+
+    def sources(store, claim_id):
+        graph = graphs.get(id(store)) or graphs.setdefault(id(store), T.Graph(store))
+        return [row for row in T.sources(store, claim_id, "likely", graph=graph) if row["kind"] == "record"]
+
+    return _claimcheck_module().question(memory, personal, operations, lambda store, text, n: store.rivals(text, n), sources, passed)
+
+
 def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
     """Apply a dream proposal across the project and personal stores. An operation goes to the personal store when
     it says "scope": "personal" or targets a p: claim; the project records its evidence cites are copied there
@@ -4340,8 +4429,7 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
         if not isinstance(op, dict):
             project_ops.append((index, op))
             continue
-        targets = [op.get("claim_id"), *(op.get("claim_ids") or [])]
-        mine = op.get("scope") == "personal" or any(isinstance(t, str) and t.startswith(PERSONAL) for t in targets)
+        mine = _is_personal(op)
         if op.get("scope") not in (None, "personal", "project"):
             raise MemoryError('scope is "personal" or "project"')
         op = {key: value for key, value in op.items() if key != "scope"}
@@ -4376,8 +4464,10 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
                          and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
                 skips = skips[:MAX_DREAM_OPERATIONS - len(prepared)]
                 insisted = options.get("insisted", ())
+                checks = options.get("checks") or {}
                 personal_pass = personal.dream({"schema": 1, "operations": [*(op for _, op in prepared), *skips]}, partial=True,
                                                insisted=insisted if insisted is True else [copies[r] for r in insisted if r in copies],
+                                               checks={n: checks[i] for n, (i, _) in enumerate(prepared) if i in checks},
                                                viewed_images=options.get("viewed_images"))
                 rejected += [{"index": prepared[r["index"]][0], "reason": f"personal: {r['reason']}"}
                              for r in personal_pass.get("rejected", []) if r["index"] < len(prepared)]
@@ -4387,6 +4477,8 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
         raise MemoryError(f"nothing committed: all {len(personal_ops)} personal operation(s) were rejected. "
                           + "; ".join(f"op {r['index']}: {r['reason']}" for r in rejected)[:1500])
     layered = {"personal": personal_pass}
+    if options.get("checks"):
+        options["checks"] = {n: options["checks"][i] for n, (i, _) in enumerate(project_ops) if i in options["checks"]}
     if not project_pass:  # a daytime personal note: the project's session is still open
         return None, {**layered, "rejected": rejected}
     try:
@@ -4398,7 +4490,7 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
             raise
         # The personal operations stand. Commit an empty project pass so the records count as reviewed.
         rejected += [{"index": index, "reason": f"project: {str(exc)[:290]}"} for index, _ in project_ops]
-        committed = memory.dream({"schema": 1, "operations": []}, **{**options, "allow_empty": True})
+        committed = memory.dream({"schema": 1, "operations": []}, **{**options, "allow_empty": True, "checks": None})
     return committed, {**layered, "rejected": sorted(rejected, key=lambda r: r["index"])}
 
 

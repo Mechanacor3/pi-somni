@@ -327,7 +327,9 @@ def apply(ours, theirs, details):
         proposal = S.canonical({"merge": details["pass"], "operations": details["operations"]}).encode("utf-8")
         # What the user insisted on there, they insisted on here.
         insisted = {new for their_id, new in details["new_claims"].items() if theirs.claims[their_id].get("insisted")}
-        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge", insisted=insisted,
+        checks = {new: theirs.claims[their_id]["check"] for their_id, new in details["new_claims"].items()
+                  if "check" in theirs.claims[their_id]}
+        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge", insisted=insisted, checks=checks,
                            forgot={str(seq): S.sha(stub) for seq, stub in forget.items()},
                            merge={"records": encoded, "count": details["count"], "head": details["head"],
                                   "bound": bound, "bound_head": bound_head, "report": details["pass"]})

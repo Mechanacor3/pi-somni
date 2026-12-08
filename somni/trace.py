@@ -196,10 +196,10 @@ def _describe(memory, node):
     return {"kind": kind if kind in ("journal", "word") else "elsewhere", "text": name}
 
 
-def sources(memory, node, width="likely"):
+def sources(memory, node, width="likely", graph=None):
     """Everything ``node`` rests on, nearest first. ``root`` marks a record with nothing behind it at this width: a
     prompt, a tool result, an outcome."""
-    graph = Graph(memory)
+    graph = graph or Graph(memory)
     _check(graph, [node], width)
     found = graph.walk([node], graph.parents, width)
     limit = WIDTHS.index(width)

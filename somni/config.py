@@ -105,6 +105,9 @@ SETTINGS = (
             "Passes one `/somni-dream` runs through a backlog before leaving the rest for the next one", 1, 50),
     Setting("dreams.status_line", "SOMNI_DREAM_STATUS", "bool", True,
             "Show in Pi's footer how many of your turns no dream has reviewed, and when the last dream ran"),
+    Setting("dreams.check_claims", "SOMNI_CHECK_CLAIMS", "bool", True,
+            "Before a dream's claims are saved as verified, one extra model call checks that the records they cite support all "
+            "of what they say. See [Dreams](dreams.md#the-claim-check)"),
     Setting("dreams.record_bytes", "SOMNI_DREAM_RECORD_BYTES", "int", 1500,
             "Text excerpt per dream record, in UTF-8 bytes, including the truncation marker", 64, 8192),
     Setting("dreams.max_reads", "SOMNI_DREAM_MAX_READS", "int", 16, "Somni evidence reads per dream or wiki turn",

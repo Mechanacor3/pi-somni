@@ -35,6 +35,25 @@ updates and retractions keep their lineage. After a night dream, transcript reco
   evidence, and hashes the parent fingerprints together with the combined text and status. Parent order and salience
   changes leave the digest stable. The claim log and rendered vault show the parent IDs and the provenance digest.
 
+### The claim check
+
+An exact quote proves that a record says something, not that it says everything the claim does. "The review moved to
+Friday" is a real quote, but it doesn't support "the review is on Friday at 10". So before a pass saves claims as
+verified, Somni makes one more model call, with your session's model. It sees each of those claims beside the records it
+cites, and none of the dream's own reasoning. It also sees up to two current memories on the same subject, with what each of them rests
+on, so that an old file copied twice doesn't outvote what you said.
+
+| Verdict | Meaning | What happens |
+|---|---|---|
+| `full` | The records support all of it | Saved as verified |
+| `partial` | They support part of it | Sent back to the dream once, with the reason |
+| `conflicting` | A record or a current memory disagrees | Sent back to the dream once, with the reason |
+| `not_checked` | The call failed twice, or its answer didn't cover this claim | Saved as uncertain; the next `/somni-dream` is asked to look again |
+
+A claim that still says too much the second time is saved as uncertain, not lost. `claims.md` in the vault shows the verdict and
+the reason. Claims a dream itself calls uncertain aren't checked, and a pass without verified claims makes no extra
+call. The checker is a model too, so it can be wrong in both directions. `dreams.check_claims: off` turns it off.
+
 ### A backlog
 
 A pass reviews up to `dreams.records` (120) transcript records. When more than that have piled up since the last

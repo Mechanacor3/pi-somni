@@ -119,6 +119,8 @@ def plan_script(plans):
 class PiSession:
     def __init__(self, extension, workspace, port, env=None, *, mode="rpc", prompt=None, package=None, extra_args=(),
                  sessions=None, fixture_first=False):
+        # The claim check is one more model call per pass with verified claims; scripts that count calls leave it off.
+        env = {"SOMNI_CHECK_CLAIMS": "0", **(env or {})}
         self.name = f"pi-plugin-e2e-{secrets.token_hex(4)}"
         models = {"providers": {"fake": {"baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions",
                                          "apiKey": "not-a-real-key", "models": [{"id": "m", "name": "fake",
@@ -141,7 +143,7 @@ class PiSession:
             (profile / "settings.json").write_text('{"compaction":{"enabled":false}}')
             local_env = {
                 "HOME": str(workspace), "PATH": os.environ["PATH"],
-                "PI_CODING_AGENT_DIR": str(profile), **(env or {}),
+                "PI_CODING_AGENT_DIR": str(profile), **env,
             }
             exts = [str((package or PACKAGE or REPO) / extension), str(E2E / "fixture.ts")]
             if fixture_first:  # the fixture's hooks run before Somni's
@@ -157,7 +159,7 @@ class PiSession:
         args = ["docker", "run", "--rm", "-i", "--name", self.name, "--network", "host",
                 "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--tmpfs", "/tmp:rw,exec,size=64m",
                 "-e", "HOME=/tmp", "-v", f"{REPO}:/plugin:ro", "-v", f"{workspace}:/work", "-w", "/work"]
-        for key, value in (env or {}).items():
+        for key, value in env.items():
             args += ["-e", f"{key}={value}"]
         self.proc = subprocess.Popen([*args, IMAGE, "sh", "-c", setup, "pi", *cli, "--extension", f"/plugin/{extension}",
                                       "--extension", "/plugin/tests/e2e/fixture.ts", *trailing], stdin=subprocess.PIPE,

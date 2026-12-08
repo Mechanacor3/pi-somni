@@ -607,6 +607,34 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.skips(), memory.privacy_review()), ({}, []))
 
+    def test_a_claim_that_says_more_than_its_quote_is_sent_back_by_the_claim_check(self):
+        self.pi.close()
+        claim = lambda text: {"op": "add", "text": text, "status": "verified", "salience": 3,  # noqa: E731
+                              "evidence": [{"ref": "t000001", "quote": "the review moved to Friday"}]}
+        submit = lambda text: [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [claim(text)]})})]  # noqa: E731
+        plans = plan_script({"Note: the review": [], "Dream pass.": [submit("The review is on Friday at 10."), submit("The review moved to Friday.")]})
+        verdicts = iter([{"claim": 1, "verdict": "partial", "reason": "No time is given."}, {"claim": 1, "verdict": "full"}])
+
+        def script(body, index):
+            if "You check an assistant's new memories" in json.dumps(body["messages"][0]):
+                return {"text": json.dumps({"checks": [next(verdicts)]})}
+            return plans(body, index)
+        self.upstream.script = script
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_CHECK_CLAIMS": "1"})
+        self.pi.prompt("Note: the review moved to Friday")
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        first, second = [e for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"]
+        self.assertTrue(first["isError"])
+        self.assertIn("No time is given.", text_of(first["result"]["content"]))
+        self.assertFalse(second["isError"], second)
+        claims = SomniMemory(self.work / ".pi" / "somni", "pi").load().claims
+        self.assertEqual([(c["text"], c["status"], c["check"]) for c in claims.values()],
+                         [("The review moved to Friday.", "verified", {"verdict": "full"})])
+        asked = [r for r in self.upstream.requests if "You check an assistant's" in json.dumps(r["messages"][0])]
+        self.assertEqual(len(asked), 2)
+        self.assertFalse(asked[0].get("tools"), "a fresh look, without tools or the dreamer's conversation")
+
     def test_the_dream_after_a_merge_is_asked_to_settle_claims_both_copies_changed(self):
         from somni import merge as M
         from somni import snapshot as N

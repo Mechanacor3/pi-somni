@@ -28,6 +28,9 @@ The privacy release: Somni still grows by itself, and you decide what it may not
 - [`somni trace`](docs/trace.md) shows what a memory rests on and what was built on it.
 
 **Dreams**
+- **[The claim check](docs/dreams.md#the-claim-check).** Before a dream saves claims as verified, a second look checks that
+  the evidence supports all of what they say. One that says too much is fixed or saved as uncertain. It costs one extra
+  model call for a pass with verified claims; `dreams.check_claims: off` turns it off.
 - A failed dream says what went wrong: the model provider, a tool, or Somni itself.
 - Evidence can name its kind, and a mismatch says how to fix it.
 
