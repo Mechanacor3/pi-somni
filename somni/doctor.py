@@ -136,6 +136,9 @@ def check_store(report, values, cwd, session=None):
     if limit and status["transcript_count"] > 0.9 * limit:
         report.add("warn", "store", f"the transcript holds {status['transcript_count']} of {limit} records",
                    "raise max_transcript_records in manifest.json limits, or archive the store")
+    if recent := memory.privacy_review():
+        report.add("info", "store", f"dreams left out {len(recent)} thing(s) you said recently, for privacy "
+                   f"({'; '.join(sorted({item['about'] for item in recent}))}); `/somni-doctor privacy` goes through them with you")
     failures = status.get("dream_failures") or {}
     if failures.get("total"):
         causes = ", ".join(f"{k} {v}" for k, v in sorted(failures["by_cause"].items()))

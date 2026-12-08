@@ -713,6 +713,66 @@ def table():
     return "\n".join(rows) + "\n"
 
 
+def add_text(key, text, cwd=None, env=None):
+    """Add to one of the user's own free-text settings (privacy.keep, privacy.never) in their file, leaving every other
+    line as it is. Returns {"file", "value"}: the setting as that file now has it. A file this can't edit safely is left
+    alone, with the line to add by hand in the error."""
+    env = dict(os.environ if env is None else env)
+    setting = BY_KEY[key]
+    text = " ".join(text.split()).strip(" ;")
+    if not text:
+        raise ConfigError("nothing to add")
+    if setting.env in env:
+        raise ConfigError(f"{setting.env} is set in the environment, which wins over the file: change it there")
+    files = config_files(cwd or os.getcwd(), env)
+    if not files:
+        raise ConfigError("SOMNI_CONFIG=none reads no config file, so there is none to change")
+    path = pathlib.Path(os.path.realpath(files[0][1]))  # a dotfile may be a link: change what it points to
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    before = flatten(parse(old))
+    current = str(before.get(key) or "").strip()
+    value = f"{current}; {text}" if current else text
+    quoted = json.dumps(value, ensure_ascii=False)
+    section, name = key.split(".")
+    lines = old.splitlines()
+
+    def find(pattern, start=0):
+        return next((i for i in range(start, len(lines)) if re.match(pattern, lines[i])), None)
+
+    dotted, head = find(rf"{re.escape(key)}\s*:"), find(rf"{section}\s*:\s*(#.*)?$")
+    if dotted is not None:
+        lines[dotted] = f"{key}: {quoted}"
+    elif head is not None:
+        end = find(r"[^\s#]", head + 1)
+        child = find(rf"\s+{name}\s*:", head + 1)
+        first = find(r"\s+[^\s#]", head + 1)
+        inside = lambda i: i is not None and (end is None or i < end)  # noqa: E731
+        indent = re.match(r"\s*", lines[first])[0] if inside(first) else "  "
+        if inside(child):
+            lines[child] = f"{indent}{name}: {quoted}"
+        else:
+            lines.insert(head + 1, f"{indent}{name}: {quoted}")
+    else:
+        lines += [f"{key}: {quoted}"]
+    new = "\n".join(lines) + "\n"
+    try:
+        safe = flatten(parse(new)) == {**before, key: value}
+    except ConfigError:
+        safe = False
+    if not safe:
+        raise ConfigError(f"{path} is laid out in a way Somni won't edit; set this there yourself: {key}: {quoted}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        temporary.write_text(new, encoding="utf-8")
+        temporary.chmod(mode)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"file": str(path), "value": value}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Somni settings")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -721,8 +781,20 @@ def main(argv=None):
     res.add_argument("--json", action="store_true")
     sub.add_parser("template", help="print a commented config file listing every setting")
     sub.add_parser("table", help="print the settings table (docs/settings.md)")
+    add = sub.add_parser("add", help="add to privacy.keep or privacy.never in your own config file")
+    add.add_argument("key", choices=["privacy.keep", "privacy.never"])
+    add.add_argument("text", help="in your own words")
+    add.add_argument("--cwd", default=os.getcwd())
     args = ap.parse_args(argv)
-    if args.command == "template":
+    if args.command == "add":
+        try:
+            added = add_text(args.key, args.text, args.cwd)
+        except (ConfigError, OSError) as exc:
+            print(f"somni: {exc}", file=sys.stderr)
+            return 1
+        merged = resolve(args.cwd)["settings"][args.key]["value"]  # with what a project's file adds
+        print(json.dumps({**added, "merged": merged}, ensure_ascii=False))
+    elif args.command == "template":
         sys.stdout.write(template())
     elif args.command == "table":
         sys.stdout.write(table())

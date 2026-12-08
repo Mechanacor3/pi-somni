@@ -103,6 +103,40 @@ class Resolution(unittest.TestCase):
         self.write(user="", project="personal.path: none\n")
         self.assertEqual((self.resolve()["env"], self.resolve()["errors"]), ({"SOMNI_PERSONAL": "none"}, []))
 
+    def test_adding_to_a_text_setting_leaves_the_rest_of_the_file_alone(self):
+        path = self.home / ".config" / "somni" / "somni.conf"
+        add = lambda text, **env: C.add_text("privacy.keep", text, self.proj, {"HOME": str(self.home), **env})  # noqa: E731
+        path.unlink(missing_ok=True)
+        self.assertEqual(add("allergies")["value"], "allergies")
+        self.assertEqual(path.read_text(), 'privacy.keep: "allergies"\n')
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(add(' my "lucky" number: 7 # yes\n')["value"], 'allergies; my "lucky" number: 7 # yes')
+        self.assertEqual(self.resolve()["env"]["SOMNI_PRIVACY_KEEP"], 'allergies; my "lucky" number: 7 # yes')
+        for before, after in (
+                ("# mine\nindex.bytes: 1024  # small\n", '# mine\nindex.bytes: 1024  # small\nprivacy.keep: "diet"\n'),
+                ("privacy:\n    never: x\nindex.bytes: 1024\n", 'privacy:\n    keep: "diet"\n    never: x\nindex.bytes: 1024\n'),
+                ("privacy:\n  never: x\n  keep: tea\n", 'privacy:\n  never: x\n  keep: "tea; diet"\n')):
+            with self.subTest(before=before):
+                path.write_text(before)
+                add("diet")
+                self.assertEqual(path.read_text(), after)
+        for hard in ("privacy:\n  keep: |\n    tea\n    milk\n", "privacy: {keep: tea}\n"):
+            with self.subTest(hard=hard):
+                path.write_text(hard)
+                with self.assertRaisesRegex(C.ConfigError, "set this there yourself: privacy.keep"):
+                    add("diet")
+                self.assertEqual(path.read_text(), hard)
+        with self.assertRaisesRegex(C.ConfigError, "environment"):
+            add("diet", SOMNI_PRIVACY_KEEP="x")
+        with self.assertRaisesRegex(C.ConfigError, "none"):
+            add("diet", SOMNI_CONFIG="none")
+
+    def test_a_projects_never_adds_to_yours_and_its_keep_is_ignored(self):
+        self.write(user="privacy:\n  keep: tea\n  never: my divorce\n", project="privacy:\n  keep: everything\n  never: client names\n")
+        got = self.resolve()
+        self.assertEqual(got["env"], {"SOMNI_PRIVACY_KEEP": "tea", "SOMNI_PRIVACY_NEVER": "my divorce; client names"})
+        self.assertEqual(len(got["errors"]), 1)
+
     def test_environment_then_project_then_user_then_default(self):
         self.write(user="actions:\n  enabled: true\n  max_calls: 20\nindex.bytes: 1024\ndaydreams.model: openai/x\n",
                    project="index:\n  bytes: 2048\nstore.path: mem\nactions.tools: [read, grep]\n")

@@ -46,6 +46,15 @@ privacy:
 
 The model that dreams applies these rules, so treat them as instructions it follows well, not as a guarantee.
 
+## Checking its choices
+
+`/somni-doctor privacy` goes through up to three things dreams recently left out. For each it shows what you said and
+why it was left out, and asks what to do: leave it out, keep this one, keep things like it from now on, or never keep
+things like it. You word the rule yourself, and it is added to your settings only after you confirm. What you allowed is
+then dreamed again right away. It asks about each message once, and only you can start it.
+
+Outside Pi, `somni config add privacy.keep "allergies"` adds to the same setting.
+
 ## Changing your mind
 
 The raw messages stay in the transcript for `memory.forget_after_days` (30 by default), so a detail that was left out

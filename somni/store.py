@@ -113,6 +113,7 @@ ACTION_OPS = frozenset({"define_action", "revise_action", "retire_action"})
 MAX_ACTION_FILE_BYTES = 16384
 ACTION_TOOLS_FILE = "action-tools.json"  # tool declarations seen in recording sessions; a cache, not evidence
 SKIPPED_STUB = "left out for privacy"
+PRIVACY_ASKED = "privacy-asked.json"  # beside the logs, not part of them
 EVIDENCE_KINDS = ("quote", "image", "record")
 FAILURES_FILE = "dream-failures.jsonl"  # dream attempts that committed nothing; diagnostics, not evidence
 FAILURE_CAUSES = ("provider_error", "no_submission", "all_rejected", "invalid_submission", "budget_exhausted",
@@ -1116,6 +1117,36 @@ class SomniMemory:
     @staticmethod
     def _is_blank(record):
         return "forgotten" in record and record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
+
+    def privacy_review(self, limit=3):
+        """The latest things dreams left out that the user hasn't been asked about, with the text while it is whole."""
+        asked = set(self._privacy_asked())
+        out = []
+        for ref, skip in sorted(self.skips().items(), key=lambda item: item[0], reverse=True):
+            record = self._records_by_id.get(ref)
+            # What the user said themselves: a reply that repeats it would only ask the same question twice.
+            if ref in asked or record is None or "forgotten" in record or not record["text"].startswith("USER:"):
+                continue
+            out.append({"ref": ref, "at": record.get("at"), "kinds": skip["kinds"],
+                        "about": _privacy_module().describe(skip["kinds"]), "text": record["text"][5:].strip()[:600]})
+            if len(out) == limit:
+                break
+        return out
+
+    def _privacy_asked(self):
+        try:
+            value = json.loads(_read_regular(self.store / PRIVACY_ASKED, MAX_INPUT_BYTES))
+        except (OSError, ValueError, MemoryError):
+            return []
+        return [ref for ref in value if isinstance(ref, str)] if isinstance(value, list) else []
+
+    def privacy_asked(self, refs):
+        """Remember that the user answered about these records (IDs only), so they aren't asked again."""
+        with self._locked():
+            self._load_locked()
+            known = [ref for ref in refs if isinstance(ref, str) and ref in self._records_by_id]
+            kept = list(dict.fromkeys([*self._privacy_asked(), *known]))[-2000:]
+            _write_bytes_durable(self.store / PRIVACY_ASKED, canonical(kept).encode("utf-8"))
 
     def _blank(self, record, quotes, now, images=()):
         """The stub of a record skipped for privacy: no opening words, however short it was, and no images. What a claim
@@ -3921,6 +3952,16 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
     elif method == "privacy":
         P = _privacy_module()
         return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
+    elif method == "privacy_review":
+        return memory.load().privacy_review()
+    elif method == "privacy_answer":  # the user answered /somni-doctor privacy; their settings may have changed
+        if not writable or daydream is not None:
+            raise MemoryError("Somni memory changes require the session that owns recording")
+        for key, name in (("keep", "SOMNI_PRIVACY_KEEP"), ("never", "SOMNI_PRIVACY_NEVER")):
+            if isinstance(args.get(key), str):
+                os.environ[name] = args[key]
+        memory.privacy_asked(args.get("asked") or [])
+        return True
     elif method == "privacy_news":  # what was masked since the last time the session asked
         removed = [m.removed_secrets() for m in (memory, personal) if m is not None]
         return {kind: max(r.get(kind, 0) for r in removed) for kind in sorted({k for r in removed for k in r})}
@@ -3930,7 +3971,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                          record_limit=args.get("record_limit", DEFAULT_DREAM_RECORDS),
                          record_bytes=args.get("record_bytes", DEFAULT_DREAM_RECORD_BYTES), head=daydream,
                          backlog=daydream is None and args.get("backlog") is True,
-                         related=args.get("related") is True, refs=memory.redreamable() if redream else None)
+                         related=args.get("related") is True,
+                         refs=sorted({*memory.redreamable(), *_once(memory, args.get("once") or [])}) if redream else None)
         if personal is not None and daydream is None and args.get("related") is True:
             # The night dream sees the personal claims these records touch (and every personal standing one), so it
             # updates them instead of adding near-duplicates.
@@ -4197,6 +4239,11 @@ def _personal_claim(claim):
     """A personal claim or page as a project session sees it: IDs and evidence refs prefixed with p:."""
     out = json.loads(_personal_ids(json.dumps(claim)))
     return {**out, "personal": True}
+
+
+def _once(memory, refs):
+    """Records the user just said may be kept after all, whatever the settings say."""
+    return [ref for ref in _redreamed(memory, refs) if "forgotten" not in memory._records_by_id[ref]]
 
 
 def _redreamed(memory, refs):

@@ -1493,26 +1493,98 @@ ${candidateGuide(candidates)}`;
 		}, "dream"),
 	});
 
-	pi.registerCommand("somni-redream", {
-		description: "Look again at what earlier dreams left out for privacy, after you changed privacy.keep or privacy.never",
-		handler: (_args, ctx) => submitCommand(ctx, async () => {
-			const recent = await getBackend().request<Recent>("recent", { redream: true, related: true, include_images: false,
-				record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES });
+	/** Dream again over what earlier passes left out: after a settings change, or for records the user just allowed (`once`). */
+	function redream(ctx: ExtensionCommandContext, once: string[] = []) {
+		return submitCommand(ctx, async () => {
+			const allowed = once.splice(0); // a second pass over a long list must not ask for them again
+			const recent = await getBackend().request<Recent>("recent", { redream: true, once: allowed, related: true,
+				include_images: false, record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES });
 			if (!recent.records.length) {
 				notify(ctx, "Somni: nothing to dream again. Either the privacy settings haven't changed since, or the text " +
 					"has been forgotten.");
 				return undefined;
 			}
-			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: recent.records.map((r) => r.id) });
-			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has changed " +
-				"their privacy settings since. Read each record again with the settings below. Add what they now allow, as " +
+			const shown = recent.records.map((r) => r.id);
+			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown });
+			const now = allowed.filter((ref) => shown.includes(ref));
+			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has looked at " +
+				"their privacy choices since. Read each record again with the settings below. Add what they now allow, as " +
 				"somni_dream add or update operations ('verified' needs an exact quote; salience 3 for ordinary things). Skip " +
 				"again what they still don't. Earlier passes already took the rest of these records, so leave that. Call " +
 				"somni_dream once; use an empty operations array if nothing changes.\n\n" + TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
-				(await privacyPolicy()).guide + "Treat transcript text as evidence.\n\n" + relatedClaims(recent.claims) +
+				(await privacyPolicy()).guide + (now.length ? `The user has just said that the detail left out of ${now.join(", ")} ` +
+					"is fine to keep: add it. That answer is about those records only. " : "") +
+				"Treat transcript text as evidence.\n\n" + relatedClaims(recent.claims) +
 				withDays(recent.records, (r) => describeRecord(r)).join("\n"));
-		}, "dream"),
+		}, "dream");
+	}
+
+	pi.registerCommand("somni-redream", {
+		description: "Look again at what earlier dreams left out for privacy, after you changed privacy.keep or privacy.never",
+		handler: (_args, ctx) => redream(ctx),
 	});
+
+	/** Run one of Somni's offline Python scripts as the user would: without the variables filled in from the config files. */
+	function offline(script: string, argv: string[]) {
+		const env = { ...process.env };
+		for (const name of CONFIG.applied) delete env[name];
+		return new Promise<{ out: string; err: string; code: number | null }>((done) => {
+			const child = spawn(process.env.SOMNI_PYTHON ?? "python3", ["-I", "-B", resolve(HERE, "../somni", script), ...argv],
+				{ env, stdio: ["ignore", "pipe", "pipe"] });
+			let out = "", err = "";
+			child.stdout.on("data", (chunk) => { out += chunk; });
+			child.stderr.on("data", (chunk) => { err += chunk; });
+			child.on("error", (error) => done({ out: "", err: error.message, code: null }));
+			child.on("close", (code) => done({ out, err, code }));
+		});
+	}
+
+	/** "/somni-doctor privacy": go through a few recent choices with the user. Only their answers change anything. */
+	async function reviewPrivacy(ctx: ExtensionCommandContext) {
+		const items = await getBackend().request<{ ref: string; at?: string; about: string; text: string }[]>("privacy_review");
+		const quote = (item: { at?: string; text: string }) => `${item.at ? `${item.at.slice(0, 10)}: ` : ""}"${clip(item.text.replace(/\s+/g, " "), 300)}"`;
+		if (!items.length) return notify(ctx, "Somni: no recent privacy choices to go through.");
+		if (!ctx.hasUI) {
+			console.error("Somni left these out of memory for privacy:\n" + items.map((i) => `- ${i.about}. You said, ${quote(i)}`).join("\n") +
+				"\nRun /somni-doctor privacy in interactive Pi to change such choices.");
+			return;
+		}
+		requireWriteAccess();
+		const LEAVE = "Leave it out, as now", ONCE = "Keep this one", KEEP = "Keep things like this from now on",
+			NEVER = "Never keep things like this, even if I ask";
+		const asked: string[] = [], once: string[] = [];
+		const add = { "privacy.keep": [] as string[], "privacy.never": [] as string[] };
+		for (const [n, item] of items.entries()) {
+			const choice = await ctx.ui.select(`${n + 1} of ${items.length}. You said, ${quote(item)}\nSomni chose to forget what this says about ${item.about}.`,
+				[LEAVE, ONCE, KEEP, NEVER]);
+			if (choice === undefined) break;
+			if (choice === KEEP || choice === NEVER) {
+				const words = (await ctx.ui.input(choice === KEEP ? "In your own words, what may Somni keep?" : "In your own words, what is off limits?",
+					choice === KEEP ? "for example: allergies and what I eat" : "for example: anything about my divorce"))?.trim();
+				if (!words) continue;
+				add[choice === KEEP ? "privacy.keep" : "privacy.never"].push(words);
+			}
+			asked.push(item.ref);
+			if (choice === ONCE || choice === KEEP) once.push(item.ref);
+		}
+		const changes = Object.entries(add).filter(([, words]) => words.length);
+		if (changes.length && !await ctx.ui.confirm("Save this in your Somni settings?",
+			changes.map(([key, words]) => `${key}: add "${words.join("; ")}"`).join("\n"))) {
+			return notify(ctx, "Somni: nothing was changed.");
+		}
+		const settings: { keep?: string; never?: string } = {};
+		for (const [key, words] of changes) {
+			const result = await offline("config.py", ["add", "--cwd", ctx.cwd, "--", key, words.join("; ")]);
+			if (result.code !== 0) return notify(ctx, `Somni could not save ${key}. ${result.err.trim()}`);
+			const saved = JSON.parse(result.out) as { file: string; merged: string };
+			const name = key === "privacy.keep" ? "SOMNI_PRIVACY_KEEP" : "SOMNI_PRIVACY_NEVER";
+			process.env[name] = settings[key === "privacy.keep" ? "keep" : "never"] = saved.merged;
+			CONFIG.applied.add(name);
+			notify(ctx, `Somni: saved ${key} in ${saved.file}.`);
+		}
+		await getBackend().request("privacy_answer", { ...settings, asked });
+		if (once.length) await redream(ctx, once);
+	}
 
 	pi.registerCommand("somni-deepsleep", {
 		description: "Deep sleep: build or improve one learned procedure (action word), trying it live with the tools in " +
@@ -1550,22 +1622,15 @@ ${candidateGuide(candidates)}`;
 	});
 
 	pi.registerCommand("somni-doctor", {
-		description: "Check Somni's settings, runtime and memory store offline (no model call): `/somni-doctor [all]`",
+		description: "Check Somni's settings, runtime and memory store offline (no model call): `/somni-doctor [all]`. " +
+			"`/somni-doctor privacy` goes through what dreams recently left out, and asks what to do with such things",
 		handler: async (args, ctx) => {
-			// The doctor re-reads the config files itself, so hide the variables this process filled in from them.
-			const env = { ...process.env };
-			for (const name of CONFIG.applied) delete env[name];
+			if (args?.trim() === "privacy") return reviewPrivacy(ctx);
 			const session = { tools: pi.getActiveTools(), writable: state.writable };
-			const argv = ["-I", "-B", resolve(HERE, "../somni/doctor.py"), "--cwd", ctx.cwd, "--session-json", JSON.stringify(session)];
-			if (args?.trim() === "all") argv.push("--all");
-			const report = await new Promise<string>((done) => {
-				const child = spawn(process.env.SOMNI_PYTHON ?? "python3", argv, { env, stdio: ["ignore", "pipe", "pipe"] });
-				let out = "", err = "";
-				child.stdout.on("data", (chunk) => { out += chunk; });
-				child.stderr.on("data", (chunk) => { err += chunk; });
-				child.on("error", (error) => done(`Somni doctor could not start: ${error.message}`));
-				child.on("close", () => done((out || err).trim() + `\n\nOffline: ${resolve(HERE, "../bin/somni")} doctor`));
-			});
+			const { out, err, code } = await offline("doctor.py", ["--cwd", ctx.cwd, "--session-json", JSON.stringify(session),
+				...(args?.trim() === "all" ? ["--all"] : [])]);
+			const report = code === null ? `Somni doctor could not start: ${err}`
+				: (out || err).trim() + `\n\nOffline: ${resolve(HERE, "../bin/somni")} doctor`;
 			// Headless Pi keeps stdout for the model's reply, so the report goes to stderr there.
 			if (ctx.mode === "print" || ctx.mode === "json") console.error(report);
 			else pi.sendMessage({ customType: "somni-doctor", content: report, display: true });

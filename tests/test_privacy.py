@@ -249,6 +249,18 @@ class Redreaming(StoreCase):
         self.assertEqual(self.memory.load().redreamable(), [])
         self.assertIn("t000001", self.memory.skips())
 
+    def test_the_review_asks_about_each_of_the_users_own_messages_once(self):
+        self.say("I take lisinopril", "My passport is X123", "Nice day")
+        self.dream(SKIP, {**SKIP, "ref": "t000002", "kind": "id"})
+        items = self.request("privacy_review")
+        self.assertEqual([(i["ref"], i["about"], i["text"]) for i in items],
+                         [("t000002", "an ID or membership number", "My passport is X123"), ("t000001", "your health", "I take lisinopril")])
+        self.request("privacy_answer", asked=["t000002"])
+        self.assertEqual([i["ref"] for i in self.request("privacy_review")], ["t000001"])
+        self.assertEqual([r["id"] for r in self.request("recent", redream=True, once=["t000001"])["records"]], ["t000001"])
+        with self.assertRaises(S.MemoryError):
+            self.request("recent", redream=True, once=["t000003"])
+
     def test_erased_text_is_not_offered(self):
         self.say("I'm allergic to peanuts")
         self.dream(SKIP)

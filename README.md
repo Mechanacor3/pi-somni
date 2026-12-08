@@ -58,6 +58,7 @@ with what is most relevant. The design follows Anthropic's essay
 | `/somni-share <topic>` | Draft a skill for other people from what memory learned about a topic, with its evidence |
 | `/somni-redream` | After you change your [privacy](docs/privacy.md) settings: look again at what dreams left out |
 | `/somni-doctor [all]` | Check settings, the store and features offline, without a model call |
+| `/somni-doctor privacy` | Go through what dreams recently left out, and say what to do with such things |
 
 | Tool | Purpose |
 |---|---|

@@ -17,6 +17,7 @@
                                                 what a memory rests on, or (--affected) everything built on a record
     somni config template                       print a commented config file with every setting
     somni config show [--cwd DIR]               print every setting's value and where it came from
+    somni config add privacy.keep TEXT          add to what Somni may keep (or privacy.never: must not)
     somni config table                          print the settings table in docs/settings.md
 """
 import pathlib

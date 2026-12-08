@@ -531,6 +531,47 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual((memory.dreams[-1]["redreamed"], memory.skips()), (["t000001"], {}))
         self.assertNotIn("still whole", notices())
 
+    def test_the_doctor_goes_through_privacy_choices_and_saves_only_what_the_user_confirms(self):
+        self.pi.close()
+        submit = lambda *ops: [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]]  # noqa: E731
+        self.upstream.script = plan_script({
+            "Lunch on Friday": [],
+            "Dream pass.": submit({"op": "skip", "ref": "t000001", "kind": "health"}),
+            "Dream pass over records": submit({"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
+                                               "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}),
+        })
+        conf = self.work / "mine.conf"
+        conf.write_text("index.bytes: 2048\n")
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_CONFIG": str(conf)})
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+
+        def answer(method, **reply):
+            asked = self.pi.read(lambda r: r.get("type") == "extension_ui_request" and r.get("method") == method)
+            self.pi.proc.stdin.write(json.dumps({"type": "extension_ui_response", "id": asked["id"], **reply}).encode() + b"\n")
+            self.pi.proc.stdin.flush()
+            return json.dumps(asked)
+
+        for confirmed in (False, True):
+            self.pi.send({"type": "prompt", "message": "/somni-doctor privacy"})
+            shown = answer("select", value="Keep things like this from now on")
+            self.assertIn("I'm allergic to peanuts", shown)
+            self.assertIn("your health", shown)
+            answer("input", value="allergies")
+            self.assertIn("allergies", answer("confirm", confirmed=confirmed))
+            if not confirmed:
+                self.pi.read(lambda r: r.get("method") == "notify" and "nothing was changed" in r.get("message", ""))
+                self.assertEqual(conf.read_text(), "index.bytes: 2048\n")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual(conf.read_text(), 'index.bytes: 2048\nprivacy.keep: "allergies"\n')
+        sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
+        self.assertIn("so keep it: allergies.", sent)
+        self.assertIn("The user has just said that the detail left out of t000001 is fine to keep", sent)
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
+        self.assertEqual((memory.skips(), memory.privacy_review()), ({}, []))
+
     def test_the_dream_after_a_merge_is_asked_to_settle_claims_both_copies_changed(self):
         from somni import merge as M
         from somni import snapshot as N
