@@ -131,8 +131,9 @@ can still be picked up. Change `keep` or `never`, restart Pi, and run `/somni-re
 the messages that earlier dreams left something out of with your new settings. The dream then sees only those that your
 settings let in; the others stay left out.
 
-With `keep` set, a night dream that leaves something out gets the same comparison. If you had allowed it after all, the dream adds
-it before it ends.
+Every night works the same way. The dream itself always follows the strict rules and marks what it leaves out. If you have set
+`keep`, one more model call compares those messages with it, and the dream adds what you allowed before it ends. Daydreams and the
+journal have no such call, so they leave out what you allowed too; the night adds it to memory.
 
 After those days, the next night dream erases what is left of such a message: its text however short, its pictures, and
 its search vectors. An ordinary old message keeps its opening words; these don't. Quotes that a memory you kept relies

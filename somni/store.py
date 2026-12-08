@@ -2251,7 +2251,7 @@ class SomniMemory:
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
               snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
-              redreamed=(), insisted=(), checks=None, dry=False):
+              redreamed=(), insisted=(), checks=None, dry=False, strict=False):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2278,6 +2278,8 @@ class SomniMemory:
 
         ``checks`` is {operation index: verdict} from the claim check (claimcheck.py): a claim without full support is saved
         as uncertain, with the verdict. ``dry`` validates the pass and saves nothing.
+
+        ``strict``: the dreamer wasn't told what the user's privacy settings allow, so what it skipped is still to be judged.
         """
         if not isinstance(proposal, dict) or proposal.get("schema") != SCHEMA or set(proposal) != {"schema", "operations"}:
             raise MemoryError(f'a dream proposal is exactly {{"schema": {SCHEMA}, "operations": [...]}}; '
@@ -2336,7 +2338,7 @@ class SomniMemory:
             forget = self._plan_forgetting(prepared) if night else {}
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
                                author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
-                               backlog=backlog, redreamed=redreamed, checks=checked,
+                               backlog=backlog, redreamed=redreamed, checks=checked, strict=strict,
                                insisted={body["id"] for op, body in prepared if op == "add" and (insisted is True or any(
                                    item["ref"] in insisted for item in body["evidence"]))},
                                downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
@@ -2593,7 +2595,7 @@ class SomniMemory:
         return next_claim
 
     def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
-                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=(), checks=None):
+                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=(), checks=None, strict=False):
         """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway, ``checks`` {ID: verdict}. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
@@ -2654,7 +2656,7 @@ class SomniMemory:
         if downgrades:
             dream["image_downgrades"] = list(downgrades)
         if skipped or redreamed:
-            dream["privacy"] = _privacy_module().fingerprint(dream["salt"])
+            dream["privacy"] = _privacy_module().fingerprint(dream["salt"], strict=strict)
         if skipped:
             dream["skipped"] = skipped  # sensitive details left out: the record and the kind, never the detail
             dream["operation_count"] += len(skipped)
@@ -4010,6 +4012,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
                                         **({"shown": shown.ever} if shown else {}),
+                                        **({"strict": True} if args.get("strict") is True else {}),
                                         **({"redreamed": _redreamed(memory, args["redreamed"]),
                                             "insisted": _redreamed(memory, args.get("once") or [])} if args.get("redreamed") else {}),
                                         **({"backlog": True} if through is not None else {}))
@@ -4131,12 +4134,18 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         return memory.transcript[start:start + 64]
     elif method == "privacy":
         P = _privacy_module()
-        return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
+        return {"guide": P.guide(skips=args.get("skips") is not False, strict=args.get("strict") is True), "redreamable": len(memory.load().redreamable())}
     elif method == "allow_question":  # may what was left out come in? After a night with `dream`, else before a re-dream
         P, skips = _privacy_module(), memory.load().skips()
         if args.get("dream"):
-            last = memory.dreams[-1] if memory.dreams and f"d{memory.dreams[-1]['seq']:06d}" == args["dream"] else {}
-            refs = sorted({body["ref"] for body in last.get("skipped", ())}) if P.policy()[0] else []
+            # What it skipped, and what the day's daydreams skipped in records it reviewed.
+            tonight = [d for d in memory.dreams if f"d{d['seq']:06d}" == args["dream"]]
+            for earlier in reversed(memory.dreams[:tonight[0]["seq"] - 1] if tonight else []):
+                if not earlier.get("live"):
+                    break
+                tonight.append(earlier)
+            refs = sorted({body["ref"] for d in tonight for body in d.get("skipped", ())}) if P.policy()[0] else []
+            refs = [ref for ref in refs if ref in skips and not skips[ref]["current"]]
         else:
             refs = sorted(set(memory.redreamable()) - set(args.get("done") or []))
         items = [(memory._records_by_id[ref], skips[ref]["kinds"]) for ref in refs

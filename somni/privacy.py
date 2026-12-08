@@ -54,14 +54,19 @@ SECRETS_GUIDE = {
 }
 
 
-def fingerprint(salt, env=None):
-    """Which policy a pass followed, for telling later whether it has changed. Salted like the pass itself."""
-    return hashlib.sha256("\0".join((salt, *policy(env))).encode("utf-8")).hexdigest()[:16]
-
-
-def guide(env=None, skips=True):
-    """What a dreamer is told about sensitive details. The journal has no operations, so no ``skips`` to report."""
+def fingerprint(salt, env=None, strict=False):
+    """Which policy a pass followed, for telling later whether it has changed. Salted like the pass itself. A ``strict`` pass
+    wasn't told what the user allowed, so what it skipped still has to be compared with that (allow_question)."""
     keep, never = policy(env)
+    return hashlib.sha256("\0".join((salt, "" if strict else keep, never)).encode("utf-8")).hexdigest()[:16]
+
+
+def guide(env=None, skips=True, strict=False):
+    """What a dreamer is told about sensitive details. The journal has no operations, so no ``skips`` to report. A ``strict``
+    guide leaves out what the user allowed: a dreamer that reads of exceptions makes more of its own, so a separate call
+    (allow_question) compares what was skipped with them."""
+    keep, never = policy(env)
+    keep = "" if strict else keep
     covers = "; ".join(text for text, _ in KINDS.values() if text)
     return ("Privacy: what the user says about themselves, their habits, team, tools and plans is worth keeping, also when it "
             "is personal or said in passing. Only these kinds of detail stay out of claims, gists, pages and journal notes: "

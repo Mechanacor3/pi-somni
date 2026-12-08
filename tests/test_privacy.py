@@ -366,16 +366,23 @@ class Redreaming(StoreCase):
         for reply in ("", "no idea", '{"messages": 4}', '{"messages": [{"message": 1}]}', "{"):
             self.assertEqual(P.allow_answers(reply, ["t000001"], {}), {})
 
-    def test_after_a_night_only_its_own_skips_are_judged_and_only_if_something_is_allowed(self):
+    def test_after_a_night_the_days_skips_are_judged_once_and_only_if_something_is_allowed(self):
+        def skip(ref, **args):
+            self.request("dream", strict=True, proposal_json=json.dumps({"schema": 1, "operations": [{**SKIP, "ref": ref}]}), **args)
         self.say("I'm allergic to peanuts")
-        self.dream(SKIP)
+        skip("t000001")
         self.assertEqual(self.request("allow_question", dream="d000001")["refs"], [])
+        self.assertEqual(self.memory.load().redreamable(), [], "nothing is allowed, so there is nothing to compare")
         os.environ["SOMNI_PRIVACY_KEEP"] = "allergies"
-        self.say("I take lisinopril")
-        self.dream({**SKIP, "ref": "t000002"})
-        self.assertEqual(self.request("allow_question", dream="d000002")["refs"], ["t000002"])
-        out = self.request("allow_answer", refs=["t000002"], reply='{"messages": [{"message": 1, "by": null}]}')
-        self.assertEqual((out["allowed"], out["rest"], len(self.memory.load().dreams)), ({}, "your health", 2), "already settled")
+        self.say("I take lisinopril", "I take iron")
+        skip("t000002", live=True)
+        skip("t000003")
+        self.assertEqual(self.request("allow_question", dream="d000003")["refs"], ["t000002", "t000003"], "the daydream's too")
+        self.assertEqual(self.memory.load().redreamable(), ["t000001", "t000002", "t000003"], "also if the call fails")
+        out = self.request("allow_answer", refs=["t000002", "t000003"],
+                           reply='{"messages": [{"message": 1, "by": null}, {"message": 2, "by": null}]}')
+        self.assertEqual((out["allowed"], out["rest"], self.memory.load().redreamable()), ({}, "your health", ["t000001"]))
+        self.assertEqual(self.request("allow_question", dream="d000003")["refs"], [])
 
     def test_the_review_asks_about_each_of_the_users_own_messages_once(self):
         self.say("I take lisinopril", "My passport is X123", "Nice day")
@@ -410,6 +417,7 @@ class Guide(unittest.TestCase):
         self.assertTrue(told.endswith("Don't skip what the user has allowed (my allergies): add it. "))
         self.assertIn("off limits, whatever else is said here: my divorce.", told)
         self.assertIn("never", told.split("kind:")[1])
+        self.assertEqual(guide({"SOMNI_PRIVACY_KEEP": "allergies"}, strict=True), plain)
         self.assertNotIn("skip", guide({}, skips=False))
         self.assertIn("gist that names it without the value", guide({"SOMNI_PRIVACY_SECRETS": "keep"}))
 

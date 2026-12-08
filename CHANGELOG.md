@@ -19,8 +19,8 @@ The privacy release: Somni still grows by itself, and you decide what it may not
 - You can insist on one thing, like `git add -f`: Pi asks first, and your yes wins.
 - `/somni-redream` looks again at what was left out after you change the settings. `/somni-doctor privacy` goes through
   recent choices with you.
-- What was left out is compared with `privacy.keep` in a model call of its own, so a dream that is too careful still adds what you
-  allowed, and a re-dream never sees the rest.
+- A dream always leaves sensitive details out first. If you set `privacy.keep`, a model call of its own compares them with it, and
+  only what you allowed is added.
 - **`somni amnesia` [erases something for good](docs/privacy.md#erasing-something-for-good)**: the messages that say it, and
   what was built on them, from every log. Only you can run it, and you tick what goes.
 - What was left out is erased once it is older than `memory.forget_after_days`. What remains of a forgotten message can no

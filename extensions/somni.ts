@@ -175,6 +175,7 @@ const DREAM_RECORD_BYTES = Number.isInteger(configuredDreamRecordBytes) ? Math.m
 const configuredDreamRecords = Number(process.env.SOMNI_DREAM_RECORDS ?? 120);
 const DREAM_RECORDS = Number.isInteger(configuredDreamRecords) ? Math.min(120, Math.max(1, configuredDreamRecords)) : 120;
 const DREAM_MAX_PASSES = Math.floor(envNumber("SOMNI_DREAM_MAX_PASSES", 4, 1, 50));
+const CHECK_MS = 120_000; // for one question outside the conversation, so a stalled call can't hold up a night
 const CHECK_CLAIMS = !["0", "false", "off", "no"].includes((process.env.SOMNI_CHECK_CLAIMS ?? "1").toLowerCase());
 const DREAM_STATUS = !["0", "false", "off", "no"].includes((process.env.SOMNI_DREAM_STATUS ?? "1").toLowerCase());
 const DIGEST_TOOLS = new Set((process.env.SOMNI_DIGEST_TOOLS ?? "stream_read").split(",").map((name) => name.trim()));
@@ -412,9 +413,9 @@ function skippedNotice(pass: { skipped?: string }) {
 		"kept anyway, /somni-doctor privacy does that." : "";
 }
 
-/** What dreams are told about sensitive details, from the user's privacy settings, and how many records wait for a re-dream. */
-function privacyPolicy(skips = true) {
-	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips });
+/** What dreams are told about sensitive details, from the user's privacy settings (`strict`: not what they allowed), and how many records wait for a re-dream. */
+function privacyPolicy({ skips = true, strict = false } = {}) {
+	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict });
 }
 
 /** The one-line notice for a committed live pass, or undefined if `pass` isn't a new one. */
@@ -715,7 +716,7 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const reply = await ctx.modelRegistry.streamSimple(ctx.model,
 					{ systemPrompt, messages: [{ role: "user", content, timestamp: Date.now() }] },
-					{ signal, ...(ctx.thinkingLevel && ctx.thinkingLevel !== "off" ? { reasoning: ctx.thinkingLevel } : {}) }).result();
+					{ signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(CHECK_MS)]), ...(ctx.thinkingLevel && ctx.thinkingLevel !== "off" ? { reasoning: ctx.thinkingLevel } : {}) }).result();
 				addUsage(reply.usage);
 				const text = (reply.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
 				if (reply.stopReason !== "error" && reply.stopReason !== "aborted" && text.includes("{")) return text as string;
@@ -907,8 +908,8 @@ export default function (pi: ExtensionAPI) {
 			notify(ctx, `Somni: ${left} newer record(s) wait; dreaming the next part.`);
 		}
 		const again = state.backend ? (await privacyPolicy().catch(() => undefined))?.redreamable : 0;
-		if (again) notify(ctx, `Somni: your privacy settings changed, and ${again} message(s) earlier dreams left something ` +
-			"out of are still whole. /somni-redream looks at them again.");
+		if (again) notify(ctx, `Somni: ${again} message(s) that dreams left something out of haven't been compared with your ` +
+			"privacy settings as they are now. /somni-redream does that.");
 		await showDreamStatus(ctx);
 	}
 
@@ -1397,7 +1398,7 @@ ${candidateGuide(candidates)}`;
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
-					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [] } : {}),
+					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [] } : { strict: true }),
 					...(ACTIONS ? {
 						tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
 						action_allow: ACTION_ALLOW ?? null,
@@ -1423,9 +1424,9 @@ ${candidateGuide(candidates)}`;
 				if (!refs.length) return { content: asText(out), details: out };
 				Object.assign(run, { adding: true, redreamed: refs, rest: judged!.rest, through: run.through ?? out.transcript_count,
 					submissions: Math.min(run.submissions, DREAM_MAX_SUBMISSIONS - 2) });
-				return { content: asText(`Pass ${out.id} is saved. It skipped details that the user's privacy settings let in. Call ` +
+				return { content: asText(`Pass ${out.id} is saved. The user's own privacy settings let in some of what was skipped. Call ` +
 					"somni_dream once more, with only the operations that add those (or update the claim they change):\n" +
-					allowedList(judged!.allowed)), details: out };
+					allowedList(judged!.allowed) + "If a claim already holds one, leave it."), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
 				noteFault(run, error, "submit");
@@ -1556,7 +1557,7 @@ ${candidateGuide(candidates)}`;
 				record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES, related: !FORK_OF && !DAYDREAM_CHILD,
 				backlog: !FORK_OF && !DAYDREAM_CHILD,
 			});
-			const privacy = (await privacyPolicy()).guide;
+			const privacy = (await privacyPolicy({ strict: true })).guide; // allowedNow lets in what the user allowed
 			if (FORK_OF) return asText(dreamStepPrompt(args?.trim() || DAYDREAM_FOCUS, recent, privacy));
 			if (state.dream && recent.through) {
 				state.dream.through = recent.through;
@@ -1804,7 +1805,7 @@ ${candidateGuide(candidates)}`;
 				notify(ctx, `Somni: nothing was recorded on ${day.date}, so there is no journal to write.`);
 				return undefined;
 			}
-			return journalPrompt(day, (await privacyPolicy(false)).guide);
+			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true })).guide);
 		}, "journal"),
 	});
 
@@ -1873,7 +1874,7 @@ ${candidateGuide(candidates)}`;
 			const goal = args?.trim() || "what will help in future sessions with this user and their work";
 			return `Wiki pass. Goal: ${goal}. ${info.guide} Gather the claims below into pages and call somni_dream once with ` +
 					`page operations: {"op":"page","slug":"lowercase-hyphenated or folder/page","title":...,"body":markdown citing [nXXXXXX] and ` +
-					`linking [[slug]],"claims":[...]}. Extend an existing page by reusing its slug. ${(await privacyPolicy(false)).guide}\n\n## Existing pages\n${info.pages}\n\n## Claims not yet on a page\n${info.claims}`;
+					`linking [[slug]],"claims":[...]}. Extend an existing page by reusing its slug. ${(await privacyPolicy({ skips: false })).guide}\n\n## Existing pages\n${info.pages}\n\n## Claims not yet on a page\n${info.claims}`;
 		}, "wiki"),
 	});
 

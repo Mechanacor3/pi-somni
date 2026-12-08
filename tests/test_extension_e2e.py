@@ -578,7 +578,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         memory = SomniMemory(store, "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.dreams[-1]["redreamed"], memory.skips()), (["t000001"], {}))
-        self.assertNotIn("still whole", notices())
+        self.assertNotIn("haven't been compared", notices())
 
     def judge(self, plans, answers):
         """The scripted model, which also answers the privacy check with these entries, one list per question."""
@@ -609,9 +609,11 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual([e["isError"] for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"], [False, True, False])
         sent = json.dumps(self.upstream.requests[-1]["messages"])
         self.assertIn("The pass itself is saved; this addition isn't", sent)
+        self.assertNotIn("The user has allowed these", sent, "the night itself follows the strict rules")
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Lunch is on Friday.", "Allergic to peanuts."])
-        self.assertEqual((list(memory.skips()), memory.dreams[-1]["redreamed"]), (["t000003"], ["t000001"]))
+        with patch.dict(os.environ, SOMNI_PRIVACY_KEEP="allergies"):
+            self.assertEqual((list(memory.skips()), memory.redreamable(), memory.dreams[-1]["redreamed"]), (["t000003"], [], ["t000001"]))
         shown = json.dumps(self.pi.events)
         self.assertIn("2 added", shown)
         self.assertIn("what you said about your money or an account number.", shown)
