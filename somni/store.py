@@ -259,10 +259,10 @@ def _check_evidence_kind(item):
         raise MemoryError(f"evidence kind {kind!r} for {ref} must be one of {', '.join(EVIDENCE_KINDS)}")
     if kind == "quote" and not quote:
         raise MemoryError(f"evidence for {ref} is of kind quote but has none: copy the exact words from the record into "
-                          '"quote", or, for an uncertain claim, use kind record')
+                          '"quote", or, for an uncertain claim, cite the record alone')
     if kind == "image" and not image:
         raise MemoryError(f"evidence for {ref} is of kind image but names none: put the image's digest in "
-                          '"image_sha256", or, for an uncertain claim, use kind record')
+                          '"image_sha256", or, for an uncertain claim, cite the record alone')
 
 
 def _fault(exc):
