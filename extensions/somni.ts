@@ -227,7 +227,10 @@ const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record dis
 /** Shown after the index. Without it the agent goes along with a question that takes an outdated memory for granted. */
 const CHECK_GUIDE = "Before you rely on something you remember, or on something the question takes for granted, check it against " +
 	"what you learned about the user later: a newer detail may mean it has quietly stopped being true. If so, say so and answer " +
-	"for how things are now. If nothing newer bears on it, rely on it.";
+	"for how things are now. If nothing newer bears on it, rely on it. If what you need isn't in these memories, look for it with " +
+	"somni_search, which reads what was actually said, before you say you don't know.";
+/** Ends what somni_recall returns in a session: claims are what dreams kept, and the rest is still in the transcript. */
+const RECALL_HINT = "\n\n(These are the memories dreams kept. If the answer isn't here, somni_search reads what was actually said.)";
 
 const STANDING_GUIDE = "Standing preferences: when the user says how they want work done in general (style, formatting, " +
 	"tools, conventions, how to report back; for example \"I like 2-space indents\" or \"always run the tests before you " +
@@ -1255,7 +1258,7 @@ ${candidateGuide(candidates)}`;
 				const outcomes = h.outcome_evidence?.length ? `; outcome-backed (${h.outcome_evidence.join(", ")})` : "";
 				return `${h.id} [${h.personal ? "personal, " : ""}${h.status}${h.standing ? ", standing" : ""}; ${h.evidence.length} cited${outcomes}${lineage}${when ? `; ${when}` : ""}]${contextLabel(h)} ${h.text}`;
 			});
-			return { content: asText(limit.note + (lines.join("\n\n") || "no matching memory")), details: hits };
+			return { content: asText(limit.note + (lines.join("\n\n") || "no matching memory") + (state.dream ? "" : RECALL_HINT)), details: hits };
 		},
 	});
 	pi.registerTool({
