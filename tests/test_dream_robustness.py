@@ -131,7 +131,7 @@ class DreamRobustness(unittest.TestCase):
             self.request("dream", {"proposal_json": '{"schema": 1, "ops": []}'}, set())
 
     def test_failed_dreams_are_logged_and_counted_by_cause(self):
-        self.assertEqual(self.m.status()["dream_failures"], {"total": 0, "by_cause": {}, "by_kind": {}})
+        self.assertEqual(self.m.status()["dream_failures"], {"total": 0, "by_cause": {}, "by_kind": {}, "by_category": {}})
         for cause, kind in (("provider_error", "dream"), ("no_submission", "dream"), ("all_rejected", "wiki"),
                             ("budget_exhausted", "daydream"), ("provider_error", "daydream"), ("timeout", "daydream")):
             self.request("dream_failure", {"cause": cause, "kind": kind, "detail": f"{cause}  happened\n", "reads": 5}, set())
@@ -152,6 +152,40 @@ class DreamRobustness(unittest.TestCase):
                 self.request("dream_failure", bad, set())
         # The chained logs are untouched: the failure log is diagnostics beside them.
         self.assertEqual(SomniMemory(self.ws, "s").load().state["dream_count"], 0)
+
+    def test_a_fault_is_counted_by_where_it_came_from_and_a_refused_pass_is_not_a_fault(self):
+        for failure in ({"cause": "provider_error", "category": "api_error", "stage": "model", "detail": "429"},
+                        {"cause": "other", "category": "tool_error", "stage": "read", "detail": "timed out"},
+                        {"cause": "other", "category": "somni_bug", "stage": "submit", "detail": "KeyError: 'x'"},
+                        {"cause": "other"}, {"cause": "all_rejected"}, {"cause": "no_submission"}):
+            self.request("dream_failure", {"kind": "journal", **failure}, set())
+        # Entries from before categories existed, and one a newer Somni wrote.
+        with open(self.m.store / "dream-failures.jsonl", "a") as log:
+            for old in ({"cause": "provider_error", "kind": "dream"}, {"cause": "all_rejected", "kind": "dream"},
+                        {"cause": "other", "kind": "dream", "category": "cosmic_ray"}):
+                log.write(json.dumps(old) + "\n")
+        status = self.m.status()["dream_failures"]
+        self.assertEqual(status["by_category"], {"api_error": 2, "somni_bug": 1, "tool_error": 1, "unknown": 2})
+        self.assertEqual(status["total"], 9)
+        log = [json.loads(line) for line in (self.m.store / "dream-failures.jsonl").read_text().splitlines()]
+        self.assertEqual((log[2]["category"], log[2]["stage"], log[2]["detail"]), ("somni_bug", "submit", "KeyError: 'x'"))
+        self.assertNotIn("category", log[4])
+        for bad in ({"category": "oops"}, {"stage": "lunch"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(SomniError, "dream failure category"):
+                self.request("dream_failure", {"cause": "other", "kind": "dream", **bad}, set())
+
+    def test_a_refusal_a_missing_file_and_a_damaged_log_are_told_apart(self):
+        from somni.store import _fault
+        with self.assertRaises(SomniError) as refused:
+            self.request("dream", {"proposal_json": "{"}, set())
+        self.assertIsNone(_fault(refused.exception))
+        self.assertEqual(_fault(FileNotFoundError("gone")), "tool_error")
+        self.assertEqual(_fault(KeyError("x")), "somni_bug")
+        path = self.m.store / "transcript.jsonl"
+        path.write_text(path.read_text().replace('"text":"', '"text":"edited ', 1))
+        with self.assertRaises(SomniError) as damaged:
+            SomniMemory(self.ws, "s").load()
+        self.assertEqual(_fault(damaged.exception), "somni_bug")
 
     def test_the_failure_log_is_bounded_and_keeps_counting(self):
         from unittest.mock import patch

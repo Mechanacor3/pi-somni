@@ -1051,6 +1051,67 @@ class SomniPiEndToEnd(unittest.TestCase):
         log = [json.loads(line) for line in (store / "somni-v1" / "dream-failures.jsonl").read_text().splitlines()]
         self.assertEqual([(e["cause"], e["reads"], e["submissions"]) for e in log],
                          [("no_submission", 1, 0), ("all_rejected", 0, 1), ("provider_error", 0, 0)])
+        self.assertEqual([(e.get("category"), e.get("stage")) for e in log], [(None, None), (None, None), ("api_error", "model")])
+
+    @unittest.skipUnless(BINARY, "runs a stand-in for the daydream's Pi from the test's own folder")
+    def test_a_busy_provider_is_not_reported_as_a_sign_in_problem(self):
+        self.pi.close()
+        worker = self.work / "worker"
+        worker.write_text("#!/bin/sh\necho 'API error (401): authentication failed (status=503): Too many concurrent requests' >&2\nexit 1\n")
+        worker.chmod(0o755)
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port,
+                            env={"SOMNI_DAYDREAM_EVERY_TURNS": "1", "SOMNI_DAYDREAM_COMMAND": str(worker)})
+        self.pi.prompt("What is the fee")
+        seen = lambda r: "Somni daydream" in json.dumps(r)
+        notice = json.dumps(next((r for r in self.pi.events if seen(r)), None) or self.pi.read(seen, 30))
+        self.assertIn("busy or limiting requests", notice)
+        self.assertNotIn("could not authenticate", notice)
+
+    @unittest.skipUnless(BINARY, "runs a stand-in for Python from the test's own folder")
+    def test_a_fault_in_somni_is_logged_as_one_even_when_the_backend_dies(self):
+        # A stand-in for Python runs the real store, except that one kind of request goes wrong.
+        shim = self.work / "faulty.py"
+        shim.write_text("""import importlib.util, os, sys
+path, sys.argv = sys.argv[3], sys.argv[3:]
+spec = importlib.util.spec_from_file_location("store", path)
+store = sys.modules["store"] = importlib.util.module_from_spec(spec)
+sys.path.insert(0, os.path.dirname(os.path.dirname(path)))
+spec.loader.exec_module(store)
+real = store._handle_request
+def faulty(memory, method, *args, **options):
+    if method == "dream":
+        raise KeyError("a defect while saving")
+    if method == "search":
+        raise AssertionError("a broken invariant")  # not caught: the backend dies
+    if method == "recall":
+        raise FileNotFoundError("the disk went away")
+    return real(memory, method, *args, **options)
+store._handle_request = faulty
+sys.exit(store.main())
+""")
+        python = self.work / "python"
+        python.write_text(f"#!/bin/sh\nexec '{sys.executable}' '{shim}' \"$@\"\n")
+        python.chmod(0o755)
+        self.pi.prompt("What is the fee")
+        store = self.work / ".pi" / "somni"
+        good = {"op": "add", "text": "There is a floor.", "status": "uncertain", "evidence": [{"ref": "t000002"}]}
+        plans = dict(PLANS)
+        self.upstream.script = plan_script(plans)
+        submit = [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [good]})})]
+        for count, (plan, category, stage, detail) in enumerate((
+                ([submit], "somni_bug", "submit", "KeyError"),
+                ([[("somni_recall", {"query": "fee"})]], "tool_error", "read", "the disk went away"),
+                ([[("somni_search", {"query": "fee"})], submit], "somni_bug", "read", "a broken invariant")), 1):
+            with self.subTest(stage=stage, category=category):
+                self.pi.close()
+                self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PYTHON": str(python)})
+                plans["Dream pass."] = plan
+                self.pi.prompt("/somni-dream fees")
+                self.pi.read(lambda r: r.get("type") == "agent_settled")
+                last = failures(store, count)["last"]
+                self.assertEqual((last["category"], last["stage"], last["cause"]), (category, stage, "other"))
+                self.assertIn(detail, last["detail"])
+        self.assertEqual(failures(store, 3)["by_category"], {"somni_bug": 2, "tool_error": 1})
 
     def test_a_dream_cut_off_by_the_provider_keeps_its_reads_for_the_retry(self):
         self.pi.prompt("What is the fee")

@@ -64,9 +64,23 @@ left without a quote or image becomes uncertain, and the pass records each chang
 
 A dream or wiki turn that commits nothing is logged in `somni-v1/dream-failures.jsonl` with its cause
 (`provider_error`, `no_submission`, `all_rejected`, `invalid_submission`, `budget_exhausted`, `timeout` for a daydream
-stopped by its time limit, or `other`), its kind (`dream`, `wiki` or `daydream`), the run label and the reads,
-submissions and images it used. `status --json` reports `dream_failures` as counts by cause and kind, plus the latest
-entry. The log sits beside the hash-chained logs and is bounded at 1 MiB: past that, the oldest half is dropped and
+stopped by its time limit, or `other`), its kind (`dream`, `wiki`, `daydream`, `deepsleep` or `journal`), the run label
+and the reads, submissions and images it used. `status --json` reports `dream_failures` as counts by cause, kind and
+category, plus the latest entry.
+
+When something broke, the entry also has a category, which says whose problem it is, and, when known, the stage it broke in
+(`model`, `read`, `submit`, or `worker` for a daydream's own Pi):
+
+| Category | What broke | What to do |
+|---|---|---|
+| `api_error` | The model provider: sign-in, a rate or usage limit, an outage | Wait, or check your account |
+| `tool_error` | Something Somni needs: a file, the disk, Python, an answer that never came | Check the detail |
+| `somni_bug` | Somni itself: an unexpected error, or a log that no longer matches its hashes | Please report it |
+| `unknown` | Not clear | Check the detail |
+
+A dream that was refused, gave up or used up its budget has no category: nothing broke, and its cause says what happened.
+
+The log sits beside the hash-chained logs and is bounded at 1 MiB: past that, the oldest half is dropped and
 the counts keep the total.
 
 A dream's evidence reads (Somni tool results other than `somni_dream`) are kept in `somni-v1/dream-cache.json` until a

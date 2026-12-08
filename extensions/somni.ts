@@ -38,11 +38,11 @@ import { Type, type ImageContent, type TextContent } from "@earendil-works/pi-ai
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Backend } from "./backend.ts";
+import { Backend, faultOf, type Fault } from "./backend.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG_PY = resolve(HERE, "../somni/config.py");
@@ -133,6 +133,8 @@ const DAYDREAM_FOCUS = process.env.SOMNI_DAYDREAM_FOCUS?.trim() || "what will he
 	"work), facts the work turned up and where they came from, and steps or checks that worked or failed. An answer the " +
 	"agent could not find is not a fact, so never turn a failed lookup into a claim. Write one lesson for each lasting " +
 	"thing the user said, also when it came in passing or several came in one message; leave wiki pages to the night dream";
+/** A provider that is busy or limiting requests. Checked before AUTH_ERROR: some wrap "too many requests" in a 401. */
+const BUSY_ERROR = /\b(429|502|503|504|529)\b|too many (concurrent )?requests|rate.?limit|usage.?limit|overloaded|temporarily unavailable/i;
 const AUTH_ERROR = /\b(401|403)\b|unauthori[sz]ed|authenticat|token expired|credential|not logged in|api key/i;
 const DREAM_TOOLS = new Set(["somni_recall", "somni_search", "somni_image", "somni_dream", "somni_action_try", "somni_journal"]);
 const SUBMIT_TOOLS = new Set(["somni_dream", "somni_journal"]);
@@ -309,8 +311,13 @@ type JournalDay = { date: string; today: string; records: TranscriptRecord[]; cl
 	entry: { body: string; version: number } | null };
 type DreamRun = { reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string;
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
+	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
+type Stage = "model" | "read" | "submit" | "worker";
+type Failure = { cause: string; detail: string; category?: Fault; stage?: Stage };
+const FAULT_NAMES: Record<Fault, string> = { api_error: "the model provider", tool_error: "a tool or file Somni needs",
+	somni_bug: "a fault in Somni itself", unknown: "cause unclear" };
 type CachedRead = { tool: string; args: unknown; text: string; images?: { ref: string; sha256: string }[] };
 const state = {
 	dream: undefined as DreamRun | undefined, writable: false,
@@ -651,21 +658,49 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	/** Why a dream committed nothing, for the store's dream_failures log. */
-	function failureOf(run: DreamRun, error: Error) {
-		if (run.providerError) return { cause: "provider_error", detail: run.providerError };
+	function failureOf(run: DreamRun, error: Error): Failure {
+		if (run.providerError) return { cause: "provider_error", detail: run.providerError, category: "api_error", stage: "model" };
+		// A fault while saving, or one that left nothing to save, explains the failure better than what the model did next.
+		if (run.fault && (run.fault.stage === "submit" || run.submissions === 0 || !state.backend)) return run.fault;
 		if (run.exhausted) return { cause: "budget_exhausted", detail: `${run.exhausted} limit reached. ${run.error ?? ""}` };
 		if (run.error) return { cause: run.error.startsWith("nothing committed: all") ? "all_rejected" : "invalid_submission", detail: run.error };
 		if (run.submissions === 0) return { cause: "no_submission", detail: error.message };
-		return { cause: "other", detail: error.message };
+		return { cause: "other", detail: error.message, category: faultOf(error) ?? "unknown" };
 	}
 
-	async function recordFailure(failure: { cause: string; detail: string }, kind: DreamKind, run?: DreamRun) {
+	/** Remember an error that isn't a refusal, where it happened. The first one stands: later ones often follow from it. */
+	function noteFault(run: DreamRun | undefined, error: unknown, stage: Stage) {
+		const category = faultOf(error);
+		if (run && category) run.fault ??= { cause: "other", detail: (error as Error).message, category, stage };
+	}
+
+	/** A backend request behind a memory tool: during a dream, an error that isn't a refusal is remembered. */
+	async function readEvidence<T>(method: string, args: object) {
+		const run = state.dream;
+		try {
+			return await getBackend().request<T>(method, args);
+		} catch (error) {
+			noteFault(run, error, "read");
+			throw error;
+		}
+	}
+
+	async function recordFailure(failure: Failure, kind: DreamKind, run?: DreamRun) {
+		const entry = { ...failure, detail: clip(failure.detail, 500), kind,
+			reads: Math.min(run?.reads ?? 0, 10_000), submissions: Math.min(run?.submissions ?? 0, 10_000) };
 		try {
 			const images = run ? await getBackend().request<number>("dream_images", {}) : 0;
-			await getBackend().request("dream_failure", { ...failure, detail: clip(failure.detail, 500), kind,
-				reads: Math.min(run?.reads ?? 0, 10_000), submissions: Math.min(run?.submissions ?? 0, 10_000), images });
+			await getBackend().request("dream_failure", { ...entry, images });
 		} catch {
-			// Diagnostics only: a failed log write must not hide the dream's own error.
+			// The backend writes this log, so a dream it died in would go unlogged: add the line here.
+			try {
+				const path = join(state.workspace, "somni-v1", "dream-failures.jsonl");
+				if (state.backend || (existsSync(path) && !lstatSync(path).isFile())) return;
+				appendFileSync(path, JSON.stringify({ at: new Date().toISOString(), ...entry,
+					detail: entry.detail.split(/\s+/).join(" ") }) + "\n", { mode: 0o600 });
+			} catch {
+				// Diagnostics only: a failed log write must not hide the dream's own error.
+			}
 		}
 	}
 
@@ -736,12 +771,14 @@ export default function (pi: ExtensionAPI) {
 				: "The dream ended without a committed pass. The model must call somni_dream."));
 		} catch (error) {
 			if (headless) process.exitCode = 1;
-			if (run?.started && !run.result) await recordFailure(failureOf(run, error as Error), run.kind, run);
+			const failure = run?.started && !run.result ? failureOf(run, error as Error) : undefined;
+			if (failure) await recordFailure(failure, run!.kind, run);
 			if (run?.started && !run.result && DREAM_CACHE_SECONDS && run.reads > 0) {
 				notify(ctx, `Somni kept this dream's ${run.reads} evidence read(s); a retry on the same records within ` +
 					`${DREAM_CACHE_SECONDS / 60} min gets them back.`);
 			}
-			notify(ctx, `Somni dream failed. ${(error as Error).message}`);
+			notify(ctx, `Somni dream failed${failure?.category ? ` (${FAULT_NAMES[failure.category]})` : ""}. ` +
+				`${failure?.category ? failure.detail : (error as Error).message}`);
 		} finally {
 			if (run) await finishDream(run);
 		}
@@ -826,7 +863,8 @@ export default function (pi: ExtensionAPI) {
 		child.stderr?.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-2000); });
 		let timedOut = false;
 		const timeout = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); }, DAYDREAM_TIMEOUT_MS);
-		child.on("error", (error) => { stderr += ` ${error.message}`; });
+		let spawnError = "";
+		child.on("error", (error) => { spawnError = error.message; stderr += ` ${error.message}`; });
 		child.on("close", async (code, signal) => {
 			clearTimeout(timeout);
 			// day.child stays set until the notice is settled, so a turn starting meanwhile checks the store itself.
@@ -849,11 +887,15 @@ export default function (pi: ExtensionAPI) {
 					if (day.catchUp && await undreamedTurns()) void maybeDaydream(ctx, true);
 					void showDreamStatus(ctx);
 					return;
+				} else if (BUSY_ERROR.test(stderr)) {
+					day.notice = "Somni daydream skipped: the model provider is busy or limiting requests. The next one covers these turns. " +
+						clip(stderr.trim().split("\n").slice(-2).join(" "), 240);
 				} else if (AUTH_ERROR.test(stderr)) {
 					day.notice = "Somni daydream skipped: auth. The daydream's Pi could not authenticate with its provider. " +
 						clip(stderr.trim().split("\n").slice(-2).join(" "), 240);
 				} else {
-					if (timedOut) await recordFailure({ cause: "timeout", detail: `stopped after ${DAYDREAM_TIMEOUT_MS / 1000}s` }, "daydream");
+					if (timedOut) await recordFailure({ cause: "timeout", detail: `stopped after ${DAYDREAM_TIMEOUT_MS / 1000}s`, stage: "worker" }, "daydream");
+					else if (spawnError) await recordFailure({ cause: "other", detail: spawnError, category: "tool_error", stage: "worker" }, "daydream");
 					day.notice = `Somni daydream made no pass (${signal ? `stopped by ${signal}` : `exit ${code}`}). ` +
 						clip(stderr.trim().split("\n").slice(-3).join(" "), 300);
 					if (forkDir && !timedOut) {
@@ -1130,7 +1172,7 @@ ${candidateGuide(candidates)}`;
 		parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Integer({ description: `1-${MAX_RECALL_LIMIT}` })) }),
 		async execute(_id: string, params: { query: string; limit?: number }) {
 			const limit = clampLimit(params.limit, 5, MAX_RECALL_LIMIT);
-			const hits = await getBackend().request<any[]>("recall", { query: params.query.slice(0, 2000), limit: limit.value });
+			const hits = await readEvidence<any[]>("recall", { query: params.query.slice(0, 2000), limit: limit.value });
 			const lines = hits.slice(0, limit.value).map((h) => {
 				if (h.kind === "rule") return `Rule ${h.id} (${h.support} supporting transitions): ${h.text}\n${JSON.stringify({ when: h.when, then: h.then })}`;
 				if (h.slug) return `# ${h.title} (page ${h.slug})\n${h.body}`;
@@ -1158,7 +1200,7 @@ ${candidateGuide(candidates)}`;
 		parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Integer({ description: `1-${MAX_SEARCH_LIMIT}` })) }),
 		async execute(_id: string, params: { query: string; limit?: number }) {
 			const limit = clampLimit(params.limit, 10, MAX_SEARCH_LIMIT);
-			const out = await getBackend().request<TranscriptRecord[]>("search", { query: params.query.slice(0, 256), limit: limit.value });
+			const out = await readEvidence<TranscriptRecord[]>("search", { query: params.query.slice(0, 256), limit: limit.value });
 			const chars = /^t\d{6}$/.test(params.query.trim()) ? DREAM_RECORD_BYTES : 600;
 			const dated = (r: TranscriptRecord) => describeRecord(r, chars) + (r.at ? ` (recorded ${r.at.slice(0, 10)})` : "");
 			return { content: asText(limit.note + (out.map(dated).join("\n") || "no matches")), details: out };
@@ -1172,7 +1214,7 @@ ${candidateGuide(candidates)}`;
 			sha256: Type.String({ minLength: 1, maxLength: 64, description: "The image's SHA-256, or a unique prefix of it" }) }),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			if (!ctx.model?.input.includes("image")) throw new Error("Viewing Somni images requires a vision-capable Pi model.");
-			const { sha256, image } = await getBackend().request<{ sha256: string; image: ImageContent }>("image", {
+			const { sha256, image } = await readEvidence<{ sha256: string; image: ImageContent }>("image", {
 				...params, during_dream: Boolean(state.dream), max_images: DREAM_MAX_IMAGES, resolve: true });
 			return { content: [...asText(`[${params.ref}] image_sha256=${sha256}`), image], details: { ref: params.ref, sha256 } };
 		},
@@ -1244,6 +1286,7 @@ ${candidateGuide(candidates)}`;
 				return { content: asText(out), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
+				noteFault(run, error, "submit");
 				throw error;
 			} finally {
 				run.submitting = false;
@@ -1270,6 +1313,7 @@ ${candidateGuide(candidates)}`;
 				return { content: asText(out), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
+				noteFault(run, error, "submit");
 				throw error;
 			} finally {
 				run.submitting = false;
@@ -1650,6 +1694,7 @@ ${candidateGuide(candidates)}`;
 			if (state.backend !== backend) return;
 			state.backend = undefined;
 			state.writable = state.contributor = state.peer = false;
+			noteFault(state.dream, error, state.dream?.submitting ? "submit" : "read");
 			state.dream = undefined;
 			notify(ctx, `Somni backend stopped. ${error.message}`);
 		});

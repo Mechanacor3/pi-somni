@@ -141,6 +141,10 @@ def check_store(report, values, cwd, session=None):
         causes = ", ".join(f"{k} {v}" for k, v in sorted(failures["by_cause"].items()))
         report.add("info", "store", f"{failures['total']} dream attempt(s) committed nothing ({causes}); "
                    "see somni-v1/dream-failures.jsonl")
+        bugs = failures.get("by_category", {}).get("somni_bug")
+        if bugs:
+            report.add("warn", "store", f"{bugs} of them look like faults in Somni itself",
+                       "please report them, with the somni_bug lines of somni-v1/dream-failures.jsonl (read them first)")
     if status["phase"] == "open" and not (session or {}).get("writable"):
         report.add("info", "store", "a session is open on this store (recording now, or a session ended without closing)")
     return memory, store

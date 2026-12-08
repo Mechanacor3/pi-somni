@@ -114,7 +114,12 @@ ACTION_TOOLS_FILE = "action-tools.json"  # tool declarations seen in recording s
 FAILURES_FILE = "dream-failures.jsonl"  # dream attempts that committed nothing; diagnostics, not evidence
 FAILURE_CAUSES = ("provider_error", "no_submission", "all_rejected", "invalid_submission", "budget_exhausted",
                   "timeout", "other")
-FAILURE_KINDS = ("dream", "wiki", "daydream", "deepsleep")
+FAILURE_KINDS = ("dream", "wiki", "daydream", "deepsleep", "journal")
+# Where a failure came from. A dream that ran and was refused, gave up or used its budget is an outcome, not a fault:
+# its cause says so, and it has no category.
+FAILURE_CATEGORIES = ("api_error", "tool_error", "somni_bug", "unknown")
+FAILURE_STAGES = ("model", "read", "submit", "worker")  # waiting for the model, reading evidence, saving, a daydream's own Pi
+CAUSE_CATEGORY = {"provider_error": "api_error", "timeout": "unknown", "other": "unknown"}
 MAX_FAILURES_BYTES = 1 << 20  # past this the oldest half is dropped; the counts say how many were dropped
 def _somni_version():
     try:
@@ -231,7 +236,22 @@ class _Shown:
 
 
 class SomniError(ValueError):
-    pass
+    """A refusal Somni means to give: the message says what to change."""
+
+
+class StoreDamage(SomniError):
+    """A log no longer matches its own hashes. Nothing a caller passed in explains it."""
+
+
+def _fault(exc):
+    """The failure category of an error a request raised, or None when Somni refused the request on purpose."""
+    if isinstance(exc, StoreDamage):
+        return "somni_bug"
+    if isinstance(exc, SomniError):
+        return None
+    if isinstance(exc, OSError):
+        return "tool_error"  # a file, disk or endpoint that isn't there
+    return "somni_bug"
 
 
 @dataclass
@@ -1053,7 +1073,7 @@ class SomniMemory:
                 listed.setdefault(seq, set()).add(digest)
         for record in transcript:
             if "forgotten" in record and sha(record) not in listed.get(str(record["seq"]), ()):
-                raise MemoryError(f"forgotten record {record['id']} does not match the night pass that forgot it")
+                raise StoreDamage(f"forgotten record {record['id']} does not match the night pass that forgot it")
 
     def _write_forgotten(self, replaced):
         """Rewrite the transcript with tonight's stubs. Called with the lock held, after the pass that lists them.
@@ -1145,14 +1165,14 @@ class SomniMemory:
     @staticmethod
     def _check_chain(records, label, count, head):
         if len(records) != count:
-            raise MemoryError(f"{label} length does not match state")
+            raise StoreDamage(f"{label} length does not match state")
         previous = ZERO_HASH
         for index, record in enumerate(records, 1):
             if record.get("seq") != index or record.get("prev_sha256") != previous:
-                raise MemoryError(f"broken {label} chain at record {index}")
+                raise StoreDamage(f"broken {label} chain at record {index}")
             previous = _record_hash(record)
         if previous != head:
-            raise MemoryError(f"{label} head does not match state")
+            raise StoreDamage(f"{label} head does not match state")
 
     @staticmethod
     def _validate_evidence(evidence, records, status=None):
@@ -2711,20 +2731,26 @@ class SomniMemory:
             pass
 
     def record_dream_failure(self, failure, context=None):
-        """Log a dream attempt that committed nothing: its cause and what it had used.
+        """Log a dream attempt that committed nothing: its cause, where a fault came from, and what it had used.
 
         The log sits beside the hash-chained logs, not in them: it describes the dreamer, not the subject.
         """
-        if not isinstance(failure, dict) or set(failure) - {"cause", "kind", "detail", "reads", "submissions", "images"}:
-            raise MemoryError("a dream failure is {cause, kind, detail?, reads?, submissions?, images?}")
+        if not isinstance(failure, dict) or set(failure) - {"cause", "kind", "category", "stage", "detail", "reads",
+                                                            "submissions", "images"}:
+            raise MemoryError("a dream failure is {cause, kind, category?, stage?, detail?, reads?, submissions?, images?}")
         if failure.get("cause") not in FAILURE_CAUSES or failure.get("kind") not in FAILURE_KINDS:
             raise MemoryError(f"dream failure cause must be one of {', '.join(FAILURE_CAUSES)} "
                               f"and kind one of {', '.join(FAILURE_KINDS)}")
+        category, stage = failure.get("category", CAUSE_CATEGORY.get(failure["cause"])), failure.get("stage")
+        if category not in (None, *FAILURE_CATEGORIES) or stage not in (None, *FAILURE_STAGES):
+            raise MemoryError(f"dream failure category must be one of {', '.join(FAILURE_CATEGORIES)} "
+                              f"and stage one of {', '.join(FAILURE_STAGES)}")
         detail = failure.get("detail", "")
         if not isinstance(detail, str):
             raise MemoryError("dream failure detail must be text")
         entry = {"at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "cause": failure["cause"],
-                 "kind": failure["kind"], "detail": " ".join(detail.split())[:500]}
+                 "kind": failure["kind"], **({"category": category} if category else {}),
+                 **({"stage": stage} if stage else {}), "detail": " ".join(detail.split())[:500]}
         for key in ("reads", "submissions", "images"):
             value = failure.get(key, 0)
             if type(value) is not int or not 0 <= value <= 10_000:
@@ -2766,17 +2792,23 @@ class SomniMemory:
         return out
 
     def dream_failures(self):
-        """Counts of failed dream attempts by cause (and kind), with the latest one."""
+        """Counts of failed dream attempts by cause, kind and category, with the latest one. An entry written before
+        categories existed gets the one its cause implies."""
         path = self.store / FAILURES_FILE
         if not path.is_file():
-            return {"total": 0, "by_cause": {}, "by_kind": {}}
+            return {"total": 0, "by_cause": {}, "by_kind": {}, "by_category": {}}
         rows = self._failure_rows(path.read_text(encoding="utf-8").splitlines())
-        by_cause, by_kind = {}, {}
+        by_cause, by_kind, by_category = {}, {}, {}
         for entry in rows["entries"]:
             by_cause[entry["cause"]] = by_cause.get(entry["cause"], 0) + 1
             by_kind[entry.get("kind", "dream")] = by_kind.get(entry.get("kind", "dream"), 0) + 1
+            category = entry.get("category", CAUSE_CATEGORY.get(entry["cause"]))
+            if category:
+                category = category if category in FAILURE_CATEGORIES else "unknown"  # a newer Somni's
+                by_category[category] = by_category.get(category, 0) + 1
         return {"total": len(rows["entries"]) + rows["dropped"], "by_cause": dict(sorted(by_cause.items())),
-                "by_kind": dict(sorted(by_kind.items())), **({"dropped": rows["dropped"]} if rows["dropped"] else {}),
+                "by_kind": dict(sorted(by_kind.items())), "by_category": dict(sorted(by_category.items())),
+                **({"dropped": rows["dropped"]} if rows["dropped"] else {}),
                 **({"last": rows["entries"][-1]} if rows["entries"] else {})}
 
     def record_action_tools(self, tools):
@@ -3858,7 +3890,9 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                     shown.see(request["method"], result)
                 reply(request_id, result=result)
             except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
-                reply(request_id, error=str(exc))
+                category = _fault(exc)
+                reply(request_id, error=str(exc) if isinstance(exc, SomniError) else f"{type(exc).__name__}: {exc}",
+                      **({"category": category} if category else {}))
         return
     personal = _open_personal(personal_path, scheduled_verification=True) if personal_path else None
     lease = _Lease(memory)
@@ -3922,7 +3956,9 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                     shown.see(request["method"], result)
                 reply(request_id, result=result)
             except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
-                reply(request_id, error=str(exc))
+                category = _fault(exc)
+                reply(request_id, error=str(exc) if isinstance(exc, SomniError) else f"{type(exc).__name__}: {exc}",
+                      **({"category": category} if category else {}))
     finally:
         # The last session out closes the phase. While others record, the owner leaves it open for them, and one of
         # them takes the lease over at its next turn.

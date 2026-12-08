@@ -1,7 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-type Reply = { id: number; result?: unknown; error?: string };
+type Reply = { id: number; result?: unknown; error?: string; category?: Fault };
+
+/** Where a failure came from. An error without one is a refusal Somni meant to give. */
+export type Fault = "api_error" | "tool_error" | "somni_bug" | "unknown";
+export class BackendError extends Error {
+	constructor(message: string, readonly category?: Fault) {
+		super(message);
+	}
+}
+export const faultOf = (error: unknown) => (error instanceof BackendError ? error.category : undefined);
 
 /** The settings the store itself reads. The backend gets these and nothing else from Pi's environment. */
 const STORE_ENV = ["SOMNI_LINK_STYLE", "SOMNI_NOW", "SOMNI_FORGET_AFTER_DAYS", "SOMNI_MEMORY_DECAY", "SOMNI_DREAM_RECORDS", "SOMNI_RUN_LABEL",
@@ -16,6 +25,7 @@ export class Backend {
 	private readonly pending = new Map<number, Pending>();
 	private serial = 0;
 	private stderr = "";
+	private crashed = false;
 	private closing = false;
 	private failure?: Error;
 
@@ -23,8 +33,10 @@ export class Backend {
 		const settings = Object.fromEntries(STORE_ENV.flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]]]));
 		this.child = spawn(python, args, { env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LC_ALL: "C.UTF-8", ...settings } });
 		this.ready = this.expect<{ writable: boolean }>(0, 30_000);
-		this.child.stdin.on("error", (error) => this.fail(error));
+		// A backend that dies breaks this pipe first. Its exit says why, so wait for that instead of reporting the pipe.
+		this.child.stdin.on("error", () => this.child.kill());
 		this.child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+			this.crashed ||= (this.stderr + chunk).includes("Traceback (most recent call last)");
 			this.stderr = (this.stderr + chunk).slice(-500);
 		});
 		const output = createInterface({ input: this.child.stdout, crlfDelay: Infinity });
@@ -33,17 +45,19 @@ export class Backend {
 				const reply = JSON.parse(line) as Reply;
 				const pending = this.pending.get(reply.id);
 				if (!pending) throw new Error("Unexpected Somni backend reply");
-				if (reply.error !== undefined) pending.reject(new Error(reply.error));
+				if (reply.error !== undefined) pending.reject(new BackendError(reply.error, reply.category));
 				else pending.resolve(reply.result);
 			} catch (error) {
-				this.fail(error as Error);
+				this.fail(new BackendError((error as Error).message, "somni_bug"));
 				this.child.kill();
 			}
 		});
-		this.child.once("error", (error) => this.fail(error));
+		this.child.once("error", (error) => this.fail(new BackendError(error.message, "tool_error"))); // no such Python, say
 		this.exited = new Promise((done) => {
 			this.child.once("close", (code, signal) => {
-				const error = this.failure ?? new Error(this.stderr.trim() || `Somni backend exited (${code ?? signal})`);
+				// An unhandled exception in the backend is Somni's own; a signal or a plain exit could be anyone's.
+				const error = this.failure ?? new BackendError(this.stderr.trim() || `Somni backend exited (${code ?? signal})`,
+					this.crashed ? "somni_bug" : "unknown");
 				this.fail(error);
 				if (!this.closing) onExit(error);
 				done();
@@ -54,7 +68,7 @@ export class Backend {
 	private expect<T>(id: number, timeoutMs: number): Promise<T> {
 		return new Promise((resolve, reject) => {
 			const timeout = setTimeout(() => {
-				this.fail(new Error("Somni backend timed out"));
+				this.fail(new BackendError("Somni backend timed out", "tool_error"));
 				this.child.kill();
 			}, timeoutMs);
 			const finish = () => {
