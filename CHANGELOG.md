@@ -36,6 +36,7 @@ The privacy release: Somni still grows by itself, and you decide what it may not
   the evidence supports all of what they say. One that says too much is saved as uncertain, with the reason, for the next dream to settle. It costs one extra
   model call for a pass with verified claims; `dreams.check_claims: off` turns it off.
 - A dream is no longer lost because the model left off the last closing brackets of its JSON.
+- A merge that can't be verified says what to do instead. Until now its two error messages sent the dream in circles.
 - A failed dream says what went wrong: the model provider, a tool, or Somni itself.
 - Evidence can name its kind, and a mismatch says how to fix it.
 

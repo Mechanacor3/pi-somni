@@ -599,7 +599,8 @@ class SomniPiEndToEnd(unittest.TestCase):
                       {"op": "add", "text": "Lunch is on Friday.", "status": "verified", "salience": 3,
                        "evidence": [{"ref": "t000001", "quote": "Lunch on Friday"}]})
         self.upstream.script = self.judge({"Lunch on Friday": [], "I owe": [],
-                                           "Dream pass.": [main, submit(add("not a quote")), submit(add("allergic to peanuts"))]},
+                                           "Dream pass.": [main, submit({"op": "skip", "ref": "t000001", "kind": "health"}),
+                                                           submit(add("allergic to peanuts"))]},
                                           [[{"message": 1, "by": "allergies"}, {"message": 2, "by": None}]])
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_KEEP": "allergies"})
         self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
@@ -608,6 +609,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         self.assertEqual([e["isError"] for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"], [False, True, False])
         sent = json.dumps(self.upstream.requests[-1]["messages"])
+        self.assertIn("no operation adds what the user allowed in t000001", sent)
         self.assertIn("The pass itself is saved; this addition isn't", sent)
         self.assertNotIn("The user has allowed these", sent, "the night itself follows the strict rules")
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()

@@ -2518,6 +2518,15 @@ class SomniMemory:
             replacing = op in {"correct", "update"}
             if replacing:
                 allowed.add("claim_id")
+            if op == "merge":
+                unproved = operation.get("status") == "verified" and not all(
+                    item.get("quote") or item.get("image_sha256")
+                    for item in self._merge_evidence(self._merge_parents(operation.get("claim_ids"), simulated), simulated))
+                if unproved or "evidence" in operation:
+                    raise MemoryError("a merge keeps the evidence of its claims and takes none of its own"
+                                      + (". Theirs isn't all exact quotes, so this one can't be verified" if unproved else "")
+                                      + f". Leave evidence out{' and use status uncertain' if unproved else ''}, or correct one of the "
+                                      "claims with the quotes you have and retract the others")
             if set(operation) - allowed:
                 raise MemoryError(f"{op} has unknown field(s): {', '.join(sorted(map(str, set(operation) - allowed)))}; "
                                   f"it takes {', '.join(sorted(allowed - {'op'}))}")
@@ -3976,6 +3985,15 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             parsed = _loads_closed(proposal)
         except ValueError as exc:
             raise MemoryError(f"proposal_json is not valid JSON ({exc}); nothing committed") from None
+        if args.get("redreamed") and args.get("check") is True and isinstance(args.get("allowed"), dict):
+            operations = parsed.get("operations") if isinstance(parsed, dict) else None
+            cited = {item.get("ref") for op in operations or [] if isinstance(op, dict) and op.get("op") in ("add", "correct", "update")
+                     for item in (op.get("evidence") if isinstance(op.get("evidence"), list) else []) if isinstance(item, dict)}
+            # The settings check has compared them with the user's words: the dreamer doesn't get to overrule that unasked.
+            if left := [f'{ref} (allowed: "{by}")' for ref, by in args["allowed"].items() if by != "ordinary" and ref not in cited]:
+                raise MemoryError(f"nothing committed: no operation adds what the user allowed in {', '.join(left)}. Their own setting "
+                                  "comes before every rule about private details. Add each, citing its record. If a claim already "
+                                  "holds it, submit the same again")
         # A deep-sleep run commits while its session keeps recording: a live pass bound to the current head.
         live = memory.load().state["transcript_count"] if args.get("live") is True and writable and daydream is None else None
         through = args.get("through") if daydream is None else None

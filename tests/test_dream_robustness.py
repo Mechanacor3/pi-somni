@@ -124,6 +124,17 @@ class DreamRobustness(unittest.TestCase):
         with self.assertRaisesRegex(SomniError, "retract takes exactly claim_id, reason and evidence; missing evidence"):
             self.m.dream({"schema": 1, "operations": [{"op": "retract", "claim_id": "n000001", "reason": "wrong"}]})
 
+    def test_a_merge_that_cannot_be_verified_says_what_to_do_instead(self):
+        quoted, bare = [{"ref": self.plain, "quote": "no image"}], [{"ref": self.shot}]
+        self.m.dream({"schema": 1, "operations": [self.claim(quoted), {**self.claim(bare), "status": "uncertain"}]})
+        merge = {"op": "merge", "claim_ids": ["n000001", "n000002"], "text": "Both."}
+        for change, reason in (({"evidence": quoted}, "takes none of its own. Leave evidence out, or correct one"),
+                               ({"status": "verified"}, "can't be verified. Leave evidence out and use status uncertain, or correct one"),
+                               ({"status": "verified", "evidence": quoted}, "can't be verified. Leave evidence out and use status uncertain")):
+            with self.subTest(change), self.assertRaisesRegex(SomniError, reason):
+                self.m.dream({"schema": 1, "operations": [{**merge, **change}]})
+        self.m.dream({"schema": 1, "operations": [merge]})
+
     def test_only_missing_closing_brackets_are_added(self):
         from somni.store import _loads_closed
         whole = '{"schema":1,"operations":[{"op":"add","text":"a \\"]}\\" b","evidence":[{"ref":"t000001"}]}]}'

@@ -333,6 +333,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
 	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
 	redreamed?: string[]; // records skipped for privacy, looked at again
+	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
 	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
@@ -1398,7 +1399,7 @@ ${candidateGuide(candidates)}`;
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
-					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [] } : { strict: true }),
+					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [], allowed: run.allowed ?? {} } : { strict: true }),
 					...(ACTIONS ? {
 						tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
 						action_allow: ACTION_ALLOW ?? null,
@@ -1422,9 +1423,9 @@ ${candidateGuide(candidates)}`;
 					? await allowedNow(ctx, out.id, signal).catch(() => undefined) : undefined;
 				const refs = Object.keys(judged?.allowed ?? {});
 				if (!refs.length) return { content: asText(out), details: out };
-				Object.assign(run, { adding: true, redreamed: refs, rest: judged!.rest, through: run.through ?? out.transcript_count,
-					submissions: Math.min(run.submissions, DREAM_MAX_SUBMISSIONS - 2) });
-				return { content: asText(`Pass ${out.id} is saved. The user's own privacy settings let in some of what was skipped. Call ` +
+				Object.assign(run, { adding: true, redreamed: refs, allowed: judged!.allowed, rest: judged!.rest, through: run.through ?? out.transcript_count,
+					submissions: Math.min(run.submissions, DREAM_MAX_SUBMISSIONS - 3) });
+				return { content: asText(`Pass ${out.id} is saved. The user's own settings let in some of what was skipped, and they come before the privacy rules above. Call ` +
 					"somni_dream once more, with only the operations that add those (or update the claim they change):\n" +
 					allowedList(judged!.allowed) + "If a claim already holds one, leave it."), details: out };
 			} catch (error) {
@@ -1641,11 +1642,11 @@ ${candidateGuide(candidates)}`;
 			waiting = waiting.filter((ref) => !shown.includes(ref));
 			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown,
 				once: once.filter((ref) => shown.includes(ref)) });
-			const by = Object.fromEntries(Object.entries(judged.allowed).filter(([ref]) => shown.includes(ref) && !once.includes(ref)));
+			const by = state.dream!.allowed = Object.fromEntries(Object.entries(judged.allowed).filter(([ref]) => shown.includes(ref) && !once.includes(ref)));
 			return asText("Dream pass over records an earlier pass left something out of for privacy. The user's settings now let " +
 				"these details in, so add each with a somni_dream add or update operation ('verified' needs an exact quote; salience 3 " +
 				"for ordinary things). Earlier passes already took the rest of these records, so leave that. Call somni_dream once; " +
-				"use an empty operations array if nothing changes.\n" + (Object.keys(by).length ? allowedList(by) : "") + "\n" +
+				"use an empty operations array if the claims already hold them all.\n" + (Object.keys(by).length ? allowedList(by) : "") + "\n" +
 				TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
 				(await privacyPolicy()).guide + (state.dream!.once!.length ? `The user has just said that the detail left out of ${state.dream!.once!.join(", ")} ` +
 					"is to be kept: add it. This comes before every rule above, also for what is off limits, but for those " +

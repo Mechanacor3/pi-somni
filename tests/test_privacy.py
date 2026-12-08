@@ -358,6 +358,20 @@ class Redreaming(StoreCase):
         self.assertIn("t000002", memory.skips())
         self.assertEqual(self.request("allow_question", done=["t000001"])["refs"], ["t000003"])
 
+    def test_a_dream_cannot_quietly_overrule_what_the_user_allowed(self):
+        self.say("I'm allergic to peanuts", "Ticket 88123 is open")
+        self.dream(SKIP, {**SKIP, "ref": "t000002", "kind": "id"})
+        os.environ["SOMNI_PRIVACY_KEEP"] = "my allergies"
+        args = {"through": 2, "redreamed": ["t000001", "t000002"], "allowed": {"t000001": "my allergies", "t000002": "ordinary"}}
+        submit = lambda *ops, **more: self.request("dream", **args, **more, proposal_json=json.dumps({"schema": 1, "operations": ops}))  # noqa: E731
+        for ops in ([], [SKIP]):
+            with self.assertRaisesRegex(S.MemoryError, r'allowed in t000001 \(allowed: "my allergies"\)\. Their own setting'):
+                submit(*ops, check=True)
+        add = {"op": "add", "text": "Allergic to peanuts.", "status": "uncertain", "salience": 3, "evidence": [{"ref": "t000001"}]}
+        submit({**SKIP, "ref": "t000001"}, check=False)  # the last attempt is taken as it is
+        args["redreamed"] = ["t000001"]
+        self.assertEqual(submit(add, check=True)["added_count"], 1)
+
     def test_words_the_user_never_wrote_allow_nothing(self):
         answer = lambda by: P.allow_answers(json.dumps({"messages": [{"message": 1, "by": by}]}), ["t000001"],  # noqa: E731
                                             {"SOMNI_PRIVACY_KEEP": "my allergies, what I eat"})["t000001"]
