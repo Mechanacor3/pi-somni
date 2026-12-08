@@ -540,12 +540,12 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.close()
         key = "sk-" + "proj-" + "a1B2c3D4e5F6g7H8i9J0"
         submit = lambda *ops: [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]]  # noqa: E731
-        self.upstream.script = plan_script({
+        self.upstream.script = self.judge({
             "Lunch on Friday": [],
             "Dream pass.": submit({"op": "skip", "ref": "t000001", "kind": "health"}),
             "Dream pass over records": submit({"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
                                                "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}),
-        })
+        }, [[{"message": 1, "by": None}], [{"message": 1, "by": "allergies"}]])
         notices = lambda: " ".join(e.get("message", "") for e in self.pi.events if e.get("method") == "notify")  # noqa: E731
         store = self.work / ".pi" / "somni"
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port)
@@ -562,25 +562,70 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.read(lambda r: r.get("method") == "notify" and "nothing to dream again" in r.get("message", ""))
         self.pi.close()
 
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_KEEP": "my passport"})
+        self.pi.prompt("/somni-redream")
+        self.pi.read(lambda r: r.get("method") == "notify" and "1 message(s) stay left out" in r.get("message", ""))
+        self.assertEqual(SomniMemory(store, "pi").load().claims, {})
+        self.assertNotIn("Dream pass over records", json.dumps(self.upstream.requests), "no dream reads what isn't allowed")
+        self.pi.close()
+
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_KEEP": "allergies"})
         self.pi.prompt("/somni-redream")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         sent = next(json.dumps(r["messages"]) for r in reversed(self.upstream.requests) if "Dream pass over records" in json.dumps(r["messages"]))
         self.assertIn("even where that list covers them: allergies.", sent)
+        self.assertIn('t000001: the user allowed \\"allergies', sent)
         memory = SomniMemory(store, "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.dreams[-1]["redreamed"], memory.skips()), (["t000001"], {}))
         self.assertNotIn("still whole", notices())
 
+    def judge(self, plans, answers):
+        """The scripted model, which also answers the privacy check with these entries, one list per question."""
+        plans, left = plan_script(plans), iter(answers)
+
+        def script(body, index):
+            if "You apply a user's privacy settings" in json.dumps(body["messages"][0]):
+                return {"text": json.dumps({"messages": next(left)})}
+            return plans(body, index)
+        return script
+
+    def test_a_night_that_skips_what_the_user_allowed_adds_it_after_all(self):
+        self.pi.close()
+        submit = lambda *ops: [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]  # noqa: E731
+        add = lambda quote: {"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,  # noqa: E731
+                             "evidence": [{"ref": "t000001", "quote": quote}]}
+        main = submit({"op": "skip", "ref": "t000001", "kind": "health"}, {"op": "skip", "ref": "t000003", "kind": "money"},
+                      {"op": "add", "text": "Lunch is on Friday.", "status": "verified", "salience": 3,
+                       "evidence": [{"ref": "t000001", "quote": "Lunch on Friday"}]})
+        self.upstream.script = self.judge({"Lunch on Friday": [], "I owe": [],
+                                           "Dream pass.": [main, submit(add("not a quote")), submit(add("allergic to peanuts"))]},
+                                          [[{"message": 1, "by": "allergies"}, {"message": 2, "by": None}]])
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_KEEP": "allergies"})
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("I owe the bank 900")
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual([e["isError"] for e in self.pi.tool_ends() if e["toolName"] == "somni_dream"], [False, True, False])
+        sent = json.dumps(self.upstream.requests[-1]["messages"])
+        self.assertIn("The pass itself is saved; this addition isn't", sent)
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Lunch is on Friday.", "Allergic to peanuts."])
+        self.assertEqual((list(memory.skips()), memory.dreams[-1]["redreamed"]), (["t000003"], ["t000001"]))
+        shown = json.dumps(self.pi.events)
+        self.assertIn("2 added", shown)
+        self.assertIn("what you said about your money or an account number.", shown)
+        self.assertNotIn("what you said about your health", shown)
+
     def test_the_doctor_goes_through_privacy_choices_and_saves_only_what_the_user_confirms(self):
         self.pi.close()
         submit = lambda *ops: [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]]  # noqa: E731
-        self.upstream.script = plan_script({
+        self.upstream.script = self.judge({
             "Lunch on Friday": [],
             "Dream pass.": submit({"op": "skip", "ref": "t000001", "kind": "health"}),
             "Dream pass over records": submit({"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
                                                "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}),
-        })
+        }, [[{"message": 1, "by": "allergies"}]] * 3)
         conf = self.work / "mine.conf"
         conf.write_text("index.bytes: 2048\n")
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_CONFIG": str(conf)})

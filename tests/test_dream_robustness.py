@@ -124,6 +124,15 @@ class DreamRobustness(unittest.TestCase):
         with self.assertRaisesRegex(SomniError, "retract takes exactly claim_id, reason and evidence; missing evidence"):
             self.m.dream({"schema": 1, "operations": [{"op": "retract", "claim_id": "n000001", "reason": "wrong"}]})
 
+    def test_only_missing_closing_brackets_are_added(self):
+        from somni.store import _loads_closed
+        whole = '{"schema":1,"operations":[{"op":"add","text":"a \\"]}\\" b","evidence":[{"ref":"t000001"}]}]}'
+        for cut in (1, 2):
+            self.assertEqual(_loads_closed(whole[:-cut]), _loads_closed(whole))
+        for broken in (whole[:-12], whole + "}", whole.replace("}]}]}", "}}]"), '{"a":[1', '{"a":[1],', '"a', ""):
+            with self.assertRaises(ValueError, msg=broken):
+                _loads_closed(broken)
+
     def test_malformed_proposals_say_what_shape_is_expected(self):
         with self.assertRaisesRegex(SomniError, r"not valid JSON .*nothing committed"):
             self.request("dream", {"proposal_json": '{"schema": 1, "operations": ['}, set())

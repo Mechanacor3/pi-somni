@@ -127,8 +127,12 @@ quote, becomes uncertain, and is checked again by the next dream if it has other
 ## Changing your mind
 
 The raw messages stay in the transcript for `memory.forget_after_days` (30 by default), so a detail that was left out
-can still be picked up. Change `keep` or `never`, restart Pi, and run `/somni-redream`. It reads only the messages that
-earlier dreams left something out of, with your new settings.
+can still be picked up. Change `keep` or `never`, restart Pi, and run `/somni-redream`. One model call first compares
+the messages that earlier dreams left something out of with your new settings. The dream then sees only those that your
+settings let in; the others stay left out.
+
+With `keep` set, a night dream that leaves something out gets the same comparison. If you had allowed it after all, the dream adds
+it before it ends.
 
 After those days, the next night dream erases what is left of such a message: its text however short, its pictures, and
 its search vectors. An ordinary old message keeps its opening words; these don't. Quotes that a memory you kept relies

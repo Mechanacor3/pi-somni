@@ -12,6 +12,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from somni import merge as M  # noqa: E402
 from somni import store as S  # noqa: E402
+from somni import privacy as P  # noqa: E402
 from somni.privacy import describe, guide, mask  # noqa: E402
 from somni.store import SomniMemory, canonical, sha  # noqa: E402
 
@@ -319,7 +320,7 @@ class Redreaming(StoreCase):
         self.assertEqual(self.memory.load().redreamable(), [])
         self.at("2026-01-05T09:00:00Z", SOMNI_PRIVACY_KEEP="allergies")
         self.assertEqual(self.request("privacy")["redreamable"], 1)
-        recent = self.request("recent", redream=True)
+        recent = self.request("recent", redream=["t000001"])
         self.assertEqual([r["id"] for r in recent["records"]], ["t000001"])
         self.assertEqual((recent["through"], recent["remaining"]), (2, 0))
         done = self.request("dream", through=2, redreamed=["t000001"], proposal_json=json.dumps({"schema": 1, "operations": [
@@ -338,6 +339,44 @@ class Redreaming(StoreCase):
         self.assertEqual(self.memory.load().redreamable(), [])
         self.assertIn("t000001", self.memory.skips())
 
+    def test_only_what_the_settings_allow_reaches_a_redream(self):
+        self.say("I'm allergic to peanuts", "I see a therapist", "My passport is X123")
+        self.dream(SKIP, {**SKIP, "ref": "t000002"}, {**SKIP, "ref": "t000003", "kind": "id"})
+        self.assertEqual(self.request("allow_question", done=[])["refs"], [], "nothing changed")
+        self.at("2026-01-05T09:00:00Z", SOMNI_PRIVACY_KEEP="my allergies, my Passport")
+        ask = self.request("allow_question", done=[])
+        self.assertEqual(ask["refs"], ["t000001", "t000002", "t000003"])
+        self.assertIn("The user allowed: my allergies, my Passport", ask["prompt"])
+        self.assertIn("## Message 2 (left out as: health)\nUSER: I see a therapist", ask["prompt"])
+        reply = {"messages": [{"message": 1, "detail": "a nut allergy", "by": "my allergies"}, {"message": 2, "detail": "therapy", "by": None},
+                              {"message": 9, "by": "my allergies"}]}
+        out = self.request("allow_answer", refs=ask["refs"], reply=json.dumps(reply))
+        self.assertEqual(out, {"allowed": {"t000001": "my allergies"}, "refused": ["t000002"], "rest": "your health and an ID or membership number"})
+        memory = self.memory.load()
+        self.assertEqual(memory.redreamable(), ["t000001", "t000003"], "the refused one is settled, the unanswered one still waits")
+        self.assertEqual(memory.dreams[-1]["redreamed"], ["t000002"])
+        self.assertIn("t000002", memory.skips())
+        self.assertEqual(self.request("allow_question", done=["t000001"])["refs"], ["t000003"])
+
+    def test_words_the_user_never_wrote_allow_nothing(self):
+        answer = lambda by: P.allow_answers(json.dumps({"messages": [{"message": 1, "by": by}]}), ["t000001"],  # noqa: E731
+                                            {"SOMNI_PRIVACY_KEEP": "my allergies, what I eat"})["t000001"]
+        self.assertEqual([answer(by) for by in ("My allergies", "what i eat.", "ordinary", "my health", "all", "", None, 3)],
+                         ["My allergies", "what i eat.", "ordinary", None, None, None, None, None])
+        for reply in ("", "no idea", '{"messages": 4}', '{"messages": [{"message": 1}]}', "{"):
+            self.assertEqual(P.allow_answers(reply, ["t000001"], {}), {})
+
+    def test_after_a_night_only_its_own_skips_are_judged_and_only_if_something_is_allowed(self):
+        self.say("I'm allergic to peanuts")
+        self.dream(SKIP)
+        self.assertEqual(self.request("allow_question", dream="d000001")["refs"], [])
+        os.environ["SOMNI_PRIVACY_KEEP"] = "allergies"
+        self.say("I take lisinopril")
+        self.dream({**SKIP, "ref": "t000002"})
+        self.assertEqual(self.request("allow_question", dream="d000002")["refs"], ["t000002"])
+        out = self.request("allow_answer", refs=["t000002"], reply='{"messages": [{"message": 1, "by": null}]}')
+        self.assertEqual((out["allowed"], out["rest"], len(self.memory.load().dreams)), ({}, "your health", 2), "already settled")
+
     def test_the_review_asks_about_each_of_the_users_own_messages_once(self):
         self.say("I take lisinopril", "My passport is X123", "Nice day")
         self.dream(SKIP, {**SKIP, "ref": "t000002", "kind": "id"})
@@ -346,9 +385,9 @@ class Redreaming(StoreCase):
                          [("t000002", "an ID or membership number", "My passport is X123"), ("t000001", "your health", "I take lisinopril")])
         self.request("privacy_answer", asked=["t000002"])
         self.assertEqual([i["ref"] for i in self.request("privacy_review")], ["t000001"])
-        self.assertEqual([r["id"] for r in self.request("recent", redream=True, once=["t000001"])["records"]], ["t000001"])
+        self.assertEqual([r["id"] for r in self.request("recent", redream=["t000001"])["records"]], ["t000001"])
         with self.assertRaises(S.MemoryError):
-            self.request("recent", redream=True, once=["t000003"])
+            self.request("recent", redream=["t000003"])
 
     def test_erased_text_is_not_offered(self):
         self.say("I'm allergic to peanuts")

@@ -3748,6 +3748,31 @@ class _SessionSlot:
         os.close(self.fd)
 
 
+def _loads_closed(text):
+    """json.loads, for a model that lost count of its brackets: when the text ends after a complete value and only closing
+    brackets are missing, they are added. Anything else wrong with it stays an error."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        opened, quoted, escaped = [], False, False
+        for char in text:
+            if quoted:
+                quoted, escaped = escaped or char != '"', not escaped and char == "\\"
+            elif char == '"':
+                quoted = True
+            elif char in "[{":
+                opened.append("]" if char == "[" else "}")
+            elif char in "]}" and (not opened or opened.pop() != char):
+                raise
+        if quoted or not opened or text.rstrip()[-1:] not in ("}", "]"):
+            raise
+        try:
+            return json.loads(text + "".join(reversed(opened)))
+        except ValueError:
+            pass
+        raise
+
+
 def _dream_summary(dream):
     # Legacy passes didn't record which note events belonged to them.
     default = 0 if dream["operation_count"] == dream.get("page_operations", 0) else None
@@ -3768,6 +3793,7 @@ def _dream_summary(dream):
             "transcript_head": dream["transcript_head"]}
 
 
+ALLOW_RECORDS = 32  # left-out records judged against the privacy settings in one call
 DAYDREAM_OVERLAP = 8  # records before the last pass's head that a daydream sees again, for context
 
 
@@ -3945,7 +3971,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             options = _dream_actions(args)
             options["reserved"] = sorted(set(options["reserved"]) | set(memory.load().action_tool_catalog()))
         try:
-            parsed = json.loads(proposal)
+            parsed = _loads_closed(proposal)
         except ValueError as exc:
             raise MemoryError(f"proposal_json is not valid JSON ({exc}); nothing committed") from None
         # A deep-sleep run commits while its session keeps recording: a live pass bound to the current head.
@@ -4106,6 +4132,29 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
     elif method == "privacy":
         P = _privacy_module()
         return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
+    elif method == "allow_question":  # may what was left out come in? After a night with `dream`, else before a re-dream
+        P, skips = _privacy_module(), memory.load().skips()
+        if args.get("dream"):
+            last = memory.dreams[-1] if memory.dreams and f"d{memory.dreams[-1]['seq']:06d}" == args["dream"] else {}
+            refs = sorted({body["ref"] for body in last.get("skipped", ())}) if P.policy()[0] else []
+        else:
+            refs = sorted(set(memory.redreamable()) - set(args.get("done") or []))
+        items = [(memory._records_by_id[ref], skips[ref]["kinds"]) for ref in refs
+                 if ref in skips and ref not in memory._insisted_refs() and "forgotten" not in memory._records_by_id[ref]][:ALLOW_RECORDS]
+        return {"refs": [record["id"] for record, _ in items], "system": P.ALLOW_SYSTEM, "prompt": P.allow_question(items)}
+    elif method == "allow_answer":
+        if not writable or daydream is not None:
+            raise MemoryError("Somni memory changes require the session that owns recording")
+        P, refs = _privacy_module(), _redreamed(memory.load(), args["refs"])
+        found, skips = P.allow_answers(args["reply"], refs), memory.skips()
+        refused = [ref for ref in refs if ref in found and not found[ref]]
+        # Those looked at with changed settings are marked as still left out, without a dream reading them.
+        again = [{"op": "skip", "ref": ref, "kind": kind} for ref in refused if not skips[ref]["current"]
+                 for kind in skips[ref]["kinds"] if kind != "never" or P.policy()[1]]
+        if stale := sorted({op["ref"] for op in again}):
+            memory.dream({"schema": 1, "operations": again}, snapshot=memory.dreams[-1]["transcript_count"], backlog=True, redreamed=stale)
+        return {"allowed": {ref: by for ref, by in found.items() if by}, "refused": refused,
+                "rest": P.describe({kind for ref in refs if not found.get(ref) for kind in skips[ref]["kinds"]})}
     elif method == "secrets_in":  # what a note would have masked, so the session can ask the user first
         P = _privacy_module()
         return [] if P.secrets_mode() == "keep" else sorted({kind for text in args.get("texts", []) if isinstance(text, str)
@@ -4124,13 +4173,13 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         removed = [m.removed_secrets() for m in (memory, personal) if m is not None]
         return {kind: max(r.get(kind, 0) for r in removed) for kind in sorted({k for r in removed for k in r})}
     elif method == "recent":
-        redream = args.get("redream") is True and daydream is None
+        redream = args.get("redream") is not None and daydream is None
         recent = _recent(memory.load(), args.get("include_images", False), viewed,
                          record_limit=args.get("record_limit", DEFAULT_DREAM_RECORDS),
                          record_bytes=args.get("record_bytes", DEFAULT_DREAM_RECORD_BYTES), head=daydream,
                          backlog=daydream is None and args.get("backlog") is True,
                          related=args.get("related") is True,
-                         refs=sorted({*memory.redreamable(), *_once(memory, args.get("once") or [])}) if redream else None)
+                         refs=_whole(memory, args["redream"]) if redream else None)
         if personal is not None and daydream is None and args.get("related") is True:
             # The night dream sees the personal claims these records touch (and every personal standing one), so it
             # updates them instead of adding near-duplicates.
@@ -4399,8 +4448,8 @@ def _personal_claim(claim):
     return {**out, "personal": True}
 
 
-def _once(memory, refs):
-    """Records the user just said may be kept after all, whatever the settings say."""
+def _whole(memory, refs):
+    """Skipped records that may be dreamed again, while their text is whole."""
     return [ref for ref in _redreamed(memory, refs) if "forgotten" not in memory._records_by_id[ref]]
 
 

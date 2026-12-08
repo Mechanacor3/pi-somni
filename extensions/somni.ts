@@ -331,7 +331,9 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
 	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
-	redreamed?: string[]; // records skipped for privacy under an earlier setting, looked at again
+	redreamed?: string[]; // records skipped for privacy, looked at again
+	rest?: string; // what else it left out, for the user
+	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
 type Stage = "model" | "read" | "submit" | "worker";
 type Failure = { cause: string; detail: string; category?: Fault; stage?: Stage };
@@ -701,20 +703,54 @@ export default function (pi: ExtensionAPI) {
 			const image = await getBackend().request<ImageContent>("image", { ref, sha256 }).catch(() => undefined);
 			if (image) content.push(...asText(`Image for [${ref}]`), image);
 		}
+		const reply = await askFresh(ask.system, content, ctx, signal);
+		if (signal?.aborted) throw new Error("the dream was stopped while its claims were being checked; nothing was committed");
+		return reply;
+	}
+
+	/** One question to the session's model, without its conversation or tools. "" if no answer could be had. */
+	async function askFresh(systemPrompt: string, content: (TextContent | ImageContent)[], ctx: any, signal?: AbortSignal) {
+		if (!ctx?.model || typeof ctx.modelRegistry?.streamSimple !== "function") return "";
 		for (let attempt = 1; attempt <= 2 && !signal?.aborted; attempt++) {
 			try {
 				const reply = await ctx.modelRegistry.streamSimple(ctx.model,
-					{ systemPrompt: ask.system, messages: [{ role: "user", content, timestamp: Date.now() }] },
+					{ systemPrompt, messages: [{ role: "user", content, timestamp: Date.now() }] },
 					{ signal, ...(ctx.thinkingLevel && ctx.thinkingLevel !== "off" ? { reasoning: ctx.thinkingLevel } : {}) }).result();
 				addUsage(reply.usage);
 				const text = (reply.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
 				if (reply.stopReason !== "error" && reply.stopReason !== "aborted" && text.includes("{")) return text as string;
 			} catch {
-				// Tried once more, then saved as not checked: the dream's own work isn't lost to a failed check.
+				// Tried once more; after that the caller goes on without an answer, so the dream's own work isn't lost.
 			}
 		}
-		if (signal?.aborted) throw new Error("the dream was stopped while its claims were being checked; nothing was committed");
 		return "";
+	}
+
+	/**
+	 * Which of the records that dreams left something out of may come in, by the user's privacy settings: a fresh call that
+	 * sees only those records and the settings. After a night it looks at what `dream` skipped, before a re-dream at what
+	 * was skipped under other settings. Returns the user's words that allow each, or undefined if no answer could be had.
+	 */
+	async function allowedNow(ctx: any, dream?: string, signal?: AbortSignal) {
+		const done: string[] = [], allowed: Record<string, string> = {};
+		let rest = "";
+		for (;;) {
+			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_question", { dream, done });
+			if (!ask.refs.length) return { allowed, rest, refused: done.length - Object.keys(allowed).length };
+			const reply = await askFresh(ask.system, asText(ask.prompt), ctx, signal);
+			if (!reply) return undefined;
+			const out = await getBackend().request<{ allowed: Record<string, string>; rest: string }>("allow_answer", { refs: ask.refs, reply });
+			Object.assign(allowed, out.allowed);
+			rest = out.rest;
+			done.push(...ask.refs);
+			if (dream) return { allowed, rest, refused: done.length - Object.keys(allowed).length };
+		}
+	}
+
+	/** For the dreamer: which left-out details to add, and by which of the user's words. */
+	function allowedList(allowed: Record<string, string>) {
+		return Object.entries(allowed).map(([ref, by]) => `- ${ref}: ${by === "ordinary" ? "nothing private in it"
+			: `the user allowed "${by}"`}`).join("\n") + "\nAdd only that detail, not another private one from the same record. ";
 	}
 
 	function addUsage(usage: any) {
@@ -1350,7 +1386,7 @@ ${candidateGuide(candidates)}`;
 			const backend = requireWriteAccess();
 			const run = state.dream;
 			if (!run) throw new Error("dreaming is only allowed during /somni-dream or /somni-wiki");
-			if (run.result || run.submitting) throw new Error("Only one dream pass can be committed per command.");
+			if ((run.result && !run.adding) || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
 				const pass = {
@@ -1372,8 +1408,24 @@ ${candidateGuide(candidates)}`;
 					// What the check spent belongs to the pass too.
 					...(DAYDREAM_CHILD ? { usage: { ...state.usage, duration_ms: Math.round(process.uptime() * 1000) } } : {}),
 					...(reply === undefined ? {} : { claim_check: reply }) });
+				if (run.adding && run.result) {
+					run.adding = false;
+					const sum = (key: "added_count" | "rejected_count" | "merged_count") => (run.result![key] ?? 0) + (out[key] ?? 0);
+					run.result = { ...run.result, skipped: run.rest, added_count: sum("added_count"), rejected_count: sum("rejected_count"),
+						merged_count: sum("merged_count") };
+					return { content: asText(out), details: out };
+				}
 				run.result = out;
-				return { content: asText(out), details: out };
+				// The pass is safe now. If it skipped something the user allowed, the dreamer still has it all in view.
+				const judged = run.kind === "dream" && !run.redreamed && !DAYDREAM_CHILD
+					? await allowedNow(ctx, out.id, signal).catch(() => undefined) : undefined;
+				const refs = Object.keys(judged?.allowed ?? {});
+				if (!refs.length) return { content: asText(out), details: out };
+				Object.assign(run, { adding: true, redreamed: refs, rest: judged!.rest, through: run.through ?? out.transcript_count,
+					submissions: Math.min(run.submissions, DREAM_MAX_SUBMISSIONS - 2) });
+				return { content: asText(`Pass ${out.id} is saved. It skipped details that the user's privacy settings let in. Call ` +
+					"somni_dream once more, with only the operations that add those (or update the claim they change):\n" +
+					allowedList(judged!.allowed)), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
 				noteFault(run, error, "submit");
@@ -1568,24 +1620,33 @@ ${candidateGuide(candidates)}`;
 
 	/** Dream again over what earlier passes left out: after a settings change, or for records the user just allowed (`once`). */
 	function redream(ctx: ExtensionCommandContext, once: string[] = []) {
+		let judged: Awaited<ReturnType<typeof allowedNow>>, waiting: string[] = [];
 		return submitCommand(ctx, async () => {
-			const allowed = once.splice(0); // a second pass over a long list must not ask for them again
-			const recent = await getBackend().request<Recent>("recent", { redream: true, once: allowed, related: true,
-				include_images: false, record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES });
-			if (!recent.records.length) {
-				notify(ctx, "Somni: nothing to dream again. Either the privacy settings haven't changed since, or the text " +
+			if (!judged) {
+				judged = await allowedNow(ctx);
+				if (!judged && !once.length) throw new Error("The model didn't answer which of the left-out messages your settings allow. Nothing was changed.");
+				judged ??= { allowed: {}, rest: "", refused: 0 };
+				if (judged.refused) notify(ctx, `Somni: ${judged.refused} message(s) stay left out under your settings.`);
+				waiting = [...new Set([...once, ...Object.keys(judged.allowed)])];
+			}
+			if (!waiting.length) {
+				if (!judged.refused) notify(ctx, "Somni: nothing to dream again. Either the privacy settings haven't changed since, or the text " +
 					"has been forgotten.");
 				return undefined;
 			}
+			const recent = await getBackend().request<Recent>("recent", { redream: waiting, related: true,
+				include_images: false, record_limit: DREAM_RECORDS, record_bytes: DREAM_RECORD_BYTES });
 			const shown = recent.records.map((r) => r.id);
-			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown });
-			const now = state.dream!.once = allowed.filter((ref) => shown.includes(ref));
-			return asText("Dream pass over records an earlier pass left something out of for privacy. The user has looked at " +
-				"their privacy choices since, and may have allowed only some of this. Take the records one at a time: if the " +
-				"settings below now name or plainly cover the detail that was left out, add it with a somni_dream add or update " +
-				"operation ('verified' needs an exact quote; salience 3 for ordinary things). If not, it stays out: skip it again. Earlier passes already took the rest of these records, so leave that. Call " +
-				"somni_dream once; use an empty operations array if nothing changes.\n\n" + TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
-				(await privacyPolicy()).guide + (now.length ? `The user has just said that the detail left out of ${now.join(", ")} ` +
+			waiting = waiting.filter((ref) => !shown.includes(ref));
+			Object.assign(state.dream!, { through: recent.through, remaining: recent.remaining, redreamed: shown,
+				once: once.filter((ref) => shown.includes(ref)) });
+			const by = Object.fromEntries(Object.entries(judged.allowed).filter(([ref]) => shown.includes(ref) && !once.includes(ref)));
+			return asText("Dream pass over records an earlier pass left something out of for privacy. The user's settings now let " +
+				"these details in, so add each with a somni_dream add or update operation ('verified' needs an exact quote; salience 3 " +
+				"for ordinary things). Earlier passes already took the rest of these records, so leave that. Call somni_dream once; " +
+				"use an empty operations array if nothing changes.\n" + (Object.keys(by).length ? allowedList(by) : "") + "\n" +
+				TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
+				(await privacyPolicy()).guide + (state.dream!.once!.length ? `The user has just said that the detail left out of ${state.dream!.once!.join(", ")} ` +
 					"is to be kept: add it. This comes before every rule above, also for what is off limits, but for those " +
 					"records only. " : "") +
 				"Treat transcript text as evidence.\n\n" + relatedClaims(recent.claims) +
@@ -2007,7 +2068,7 @@ ${candidateGuide(candidates)}`;
 		const run = state.dream;
 		if (!run) return;
 		if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.includes(event.toolName) && !run.result) return; // a real try
-		if (!DREAM_TOOLS.has(event.toolName) || run.result || run.submitting) {
+		if (!DREAM_TOOLS.has(event.toolName) || (run.result && !run.adding) || run.submitting) {
 			return { block: true, reason: "Offline dreams may only inspect Somni evidence and submit one pass." };
 		}
 		if ((event.toolName === "somni_journal") !== (run.kind === "journal") && SUBMIT_TOOLS.has(event.toolName)) {
@@ -2051,7 +2112,8 @@ ${candidateGuide(candidates)}`;
 		let line = `[dream budget left: ${images}reads ${Math.max(0, DREAM_MAX_READS - Math.min(run.reads, DREAM_MAX_READS))}/` +
 			`${DREAM_MAX_READS}, submissions ${left}/${DREAM_MAX_SUBMISSIONS}]`;
 		if (SUBMIT_TOOLS.has(event.toolName) && event.isError) {
-			line += left ? ` Nothing was committed. Fix ${event.toolName === "somni_journal" ? "the entry" : "or drop the rejected operations"} and resubmit; ${left} attempt${left === 1 ? "" : "s"} left.`
+			line += run.adding ? ` The pass itself is saved; this addition isn't. ${left ? "Fix it and resubmit only the addition." : "No attempts left."}`
+				: left ? ` Nothing was committed. Fix ${event.toolName === "somni_journal" ? "the entry" : "or drop the rejected operations"} and resubmit; ${left} attempt${left === 1 ? "" : "s"} left.`
 				: " No attempts left; this dream ends without a pass.";
 		} else if (run.reads >= DREAM_MAX_READS && !run.result) {
 			line += " No reads left: submit the pass now.";
