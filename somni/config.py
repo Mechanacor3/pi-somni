@@ -50,6 +50,7 @@ class Setting:
     invalid: object = None  # what an unusable value means, when falling back to the default would be unsafe
     invalid_text: str = ""
     own: bool = False  # only the user's own file or environment may set it: a project's file comes with a clone
+    own_except: str = ""  # ...except this value, which only makes things more private
     adds: bool = False  # the project's file adds to the user's instead of replacing it
 
 
@@ -67,7 +68,7 @@ SETTINGS = (
     Setting("personal.path", "SOMNI_PERSONAL", "str", "auto",
             "Your personal memory, shared by every project: lessons about you (preferences, how you work) that dreams "
             "file there instead of the project's store. `auto` is `~/.somni` in interactive Pi and off in scripted "
-            "runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere", own=True),
+            "runs (print, JSON or RPC mode); `none` turns it off; a path uses that store everywhere", own=True, own_except="none"),
     Setting("personal.never_share", "SOMNI_NEVER_SHARE", "str", "",
             "Comma-separated names that `/somni-share` must never write, such as your name, your team's or a "
             "client's. Your username, the machine's name and your git name and email are refused anyway",
@@ -79,6 +80,10 @@ SETTINGS = (
     Setting("privacy.never", "SOMNI_PRIVACY_NEVER", "text", "",
             "Things Somni must not remember even if asked, in your own words. A project's file can add to this list",
             default_text="secrets only", adds=True),
+    Setting("privacy.secrets", "SOMNI_PRIVACY_SECRETS", "enum", "mask",
+            "Passwords, keys and tokens in what Somni writes. `mask` removes them; `hint` leaves the start and end of an API "
+            "key, enough to tell which one it was; `keep` writes them in full, for an agent that has to use or report them. "
+            "See [Privacy](privacy.md#turning-it-down)", choices=("mask", "hint", "keep"), own=True, own_except="mask"),
     Setting("index.bytes", "SOMNI_INJECT_BYTES", "int", 4096, "Size of the memory index injected before each prompt",
             256, 8192),
     Setting("recording.tool_result_bytes", "SOMNI_TOOL_RESULT_BYTES", "int", 4096,
@@ -575,7 +580,7 @@ def resolve(cwd=None, env=None):
                 errors.append({"file": str(path), "line": line, "message": message})
                 continue
             setting = BY_KEY[key]
-            if setting.own and label == "project" and not (key == "personal.path" and value == "none"):  # off is always fine
+            if setting.own and label == "project" and not (setting.own_except and value == setting.own_except):
                 errors.append({"file": str(path), "line": line, "message": f"{key} is yours to set, not a project's: put it "
                                f"in {config_files(cwd, env)[0][1]}"})
                 continue

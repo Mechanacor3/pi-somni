@@ -1118,6 +1118,14 @@ class SomniMemory:
     def _is_blank(record):
         return "forgotten" in record and record["text"][len(FORGOTTEN_PREFIX) + 12:].startswith(SKIPPED_STUB)
 
+    def secrets_held(self):
+        """(messages, active claims) that hold what looks like a secret: from before masking, or while it was turned down.
+        Claims the user insisted on don't count."""
+        mask = _privacy_module().mask
+        return (sum(bool(mask(record["text"])[1]) for record in self.transcript),
+                sum(bool(mask(claim["text"])[1]) for claim in self.claims.values()
+                    if claim["state"] == "active" and not claim.get("insisted")))
+
     def _insisted_refs(self):
         return {item["ref"] for claim in self.claims.values() if claim["state"] == "active" and claim.get("insisted")
                 for item in claim["evidence"]}
@@ -1953,9 +1961,11 @@ class SomniMemory:
 
     def _mask(self, text):
         """Text without secrets, whatever it is about to be written to."""
-        if not isinstance(text, str):
+        P = _privacy_module()
+        mode = P.secrets_mode()
+        if not isinstance(text, str) or mode == "keep":
             return text
-        text, kinds = _privacy_module().mask(text)
+        text, kinds = P.mask(text, hint=mode == "hint")
         if kinds:
             self._removed = [*self._removed, *kinds]
         return text
@@ -2983,7 +2993,9 @@ class SomniMemory:
             raise MemoryError("dream failure detail must be text")
         entry = {"at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"), "cause": failure["cause"],
                  "kind": failure["kind"], **({"category": category} if category else {}),
-                 **({"stage": stage} if stage else {}), "detail": " ".join(self._mask(detail).split())[:500]}
+                 **({"stage": stage} if stage else {}), 
+                 # This log gets pasted into bug reports, so it is masked whatever privacy.secrets says.
+                 "detail": " ".join(_privacy_module().mask(detail)[0].split())[:500]}
         for key in ("reads", "submissions", "images"):
             value = failure.get(key, 0)
             if type(value) is not int or not 0 <= value <= 10_000:
@@ -3999,7 +4011,9 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         P = _privacy_module()
         return {"guide": P.guide(skips=args.get("skips") is not False), "redreamable": len(memory.load().redreamable())}
     elif method == "secrets_in":  # what a note would have masked, so the session can ask the user first
-        return sorted({kind for text in args.get("texts", []) if isinstance(text, str) for kind in _privacy_module().mask(text)[1]})
+        P = _privacy_module()
+        return [] if P.secrets_mode() == "keep" else sorted({kind for text in args.get("texts", []) if isinstance(text, str)
+                                                             for kind in P.mask(text)[1]})
     elif method == "privacy_review":
         return memory.load().privacy_review()
     elif method == "privacy_answer":  # the user answered /somni-doctor privacy; their settings may have changed

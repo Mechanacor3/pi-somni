@@ -22,6 +22,8 @@ import socket
 import subprocess
 from collections import Counter
 
+from .privacy import mask
+
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_NAME = 64
 MAX_DESCRIPTION = 1024
@@ -186,6 +188,7 @@ def scan(texts, *, identity, paths):
         for what, pattern in PERSONAL_PATTERNS:
             for match in pattern.finditer(text):
                 found.append(f"{field}: {what} ({match[0][:40]})")
+        found += [f"{field}: a secret ({kind})" for kind in mask(text)[1]]
         for path in paths:
             if path and len(path) > 1 and path in text:
                 found.append(f"{field}: a local path ({path})")

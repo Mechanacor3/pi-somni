@@ -68,7 +68,7 @@ class StoreCase(unittest.TestCase):
 
     def at(self, moment, **settings):
         """Set the time and the privacy settings for what follows."""
-        env = {"SOMNI_NOW": moment, "SOMNI_PRIVACY_KEEP": "", "SOMNI_PRIVACY_NEVER": "", **settings}
+        env = {"SOMNI_NOW": moment, "SOMNI_PRIVACY_KEEP": "", "SOMNI_PRIVACY_NEVER": "", "SOMNI_PRIVACY_SECRETS": "", **settings}
         patcher = patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -112,6 +112,24 @@ class MaskingInTheStore(StoreCase):
         self.memory.record_dream_failure({"cause": "other", "detail": f"401 for {KEY}", "kind": "dream"}, None)
         self.assertNotIn(KEY, self.on_disk())
         self.assertGreaterEqual(self.on_disk().count("[API key removed]"), 6)
+
+    def test_secrets_can_be_hinted_at_or_kept_when_the_user_says_so(self):
+        text = f"config.py line 3: {KEY}\nDB_PASSWORD=s3cr3t-Pa55"
+        for mode, shown in (("hint", "config.py line 3: [API key sk-p…i9J0 removed]\nDB_PASSWORD=[secret removed]"),
+                            ("keep", text), ("kep", "config.py line 3: [API key removed]\nDB_PASSWORD=[secret removed]")):
+            with self.subTest(mode=mode):
+                self.at("2026-01-01T09:00:00Z", SOMNI_PRIVACY_SECRETS=mode)
+                ref, = self.say(text)
+                self.assertEqual(self.memory.load().transcript[-1]["text"], f"USER: {shown}")
+                self.dream({"op": "add", "text": f"Found: {text}", "status": "uncertain", "salience": 3, "evidence": [{"ref": ref}]})
+                self.assertEqual(list(self.memory.load().claims.values())[-1]["text"], f"Found: {shown}")
+                asks = S._handle_request(self.memory, "secrets_in", {"texts": [text, None]}, writable=True)
+                self.assertEqual(asks, [] if mode == "keep" else ["API key", "secret"])
+        self.assertEqual(mask(f"[API key sk-p…i9J0 removed] {KEY}", hint=True)[1], ["API key"])
+        self.assertEqual(self.memory.secrets_held(), (1, 1), "the doctor counts what was kept")
+        self.at("2026-01-01T09:00:00Z", SOMNI_PRIVACY_SECRETS="keep")
+        self.memory.record_dream_failure({"cause": "other", "detail": f"401 for {KEY}", "kind": "dream"}, None)
+        self.assertNotIn(KEY, (self.root / "project" / "somni-v1" / S.FAILURES_FILE).read_text())
 
     def test_what_is_left_of_a_forgotten_record_cannot_confirm_a_guess(self):
         secret = "The merger closes on 9 March. " + "Nothing else matters here. " * 20
@@ -352,6 +370,7 @@ class Guide(unittest.TestCase):
         self.assertIn("Off limits, whatever else is said here: my divorce.", told)
         self.assertIn("never", told.split("kind:")[1])
         self.assertNotIn("skip", guide({}, skips=False))
+        self.assertIn("gist that names it without the value", guide({"SOMNI_PRIVACY_SECRETS": "keep"}))
 
     def test_kinds_are_named_for_the_user(self):
         self.assertEqual(describe(["id", "health"]), "your health and an ID or membership number")

@@ -52,6 +52,7 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `personal.never_share` | `SOMNI_NEVER_SHARE` | none | Comma-separated names that `/somni-share` must never write, such as your name, your team's or a client's. Your username, the machine's name and your git name and email are refused anyway |
 | `privacy.keep` | `SOMNI_PRIVACY_KEEP` | nothing sensitive | Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See [Privacy](privacy.md). Your own file only |
 | `privacy.never` | `SOMNI_PRIVACY_NEVER` | secrets only | Things Somni must not remember even if asked, in your own words. A project's file can add to this list |
+| `privacy.secrets` | `SOMNI_PRIVACY_SECRETS` | `mask` | Passwords, keys and tokens in what Somni writes. `mask` removes them; `hint` leaves the start and end of an API key, enough to tell which one it was; `keep` writes them in full, for an agent that has to use or report them. See [Privacy](privacy.md#turning-it-down). Your own file only |
 | `index.bytes` | `SOMNI_INJECT_BYTES` | `4096` | Size of the memory index injected before each prompt (256–8192) |
 | `recording.tool_result_bytes` | `SOMNI_TOOL_RESULT_BYTES` | `4096` | Tool result text kept per record, in UTF-8 bytes (512–8000) |
 | `recording.digest_tools` | `SOMNI_DIGEST_TOOLS` | `stream_read` | Tools whose text output is recorded as a byte count and SHA-256 beside their arguments. An empty list disables this |

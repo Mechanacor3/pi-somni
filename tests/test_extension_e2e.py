@@ -98,6 +98,23 @@ class SomniPiEndToEnd(unittest.TestCase):
             self.assertEqual([c.get("insisted") for c in claims.values()], [True] if confirmed else [])
         self.assertIn("the user didn't confirm it", text_of(self.pi.tool_ends()[0]["result"]["content"]))
 
+    def test_an_agent_that_has_to_log_in_can_know_the_password_when_allowed(self):
+        self.pi.close()
+        self.upstream.script = plan_script({"The wiki login": [[("somni_note", {
+            "text": "The wiki login is sam, password is hunter2!", "gist": "Login for the wiki", "status": "verified", "salience": 3,
+            "evidence": [{"ref": "t000001", "quote": "password is hunter2!"}]})]], "Anything else": []})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_SECRETS": "keep"})
+        self.pi.prompt("The wiki login is sam, password is hunter2!")
+        self.assertFalse(self.pi.tool_ends()[0].get("isError"), self.pi.tool_ends()[0])
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        self.assertIn("hunter2!", memory.claims["n000001"]["text"])
+        self.assertIn("hunter2!", memory.transcript[0]["text"])
+        self.assertFalse([e for e in self.pi.events if "looked like a secret" in str(e.get("message"))])
+        self.pi.prompt("Anything else I should know?")
+        index = text_of(next(m for m in reversed(self.upstream.requests[-1]["messages"]) if "n000001" in text_of(m.get("content")))["content"])
+        self.assertIn("Login for the wiki", index)
+        self.assertNotIn("hunter2!", index, "the index names the login; its value is read when it is needed")
+
     def test_a_standing_preference_heads_a_later_index_whatever_the_prompt(self):
         self.pi.prompt("From now on: I like 2-space indents.")
         note = next(e for e in self.pi.tool_ends() if e["toolName"] == "somni_note")

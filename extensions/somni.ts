@@ -97,7 +97,9 @@ const WORD_GUIDE = (() => {
 		"stops and earlier calls stay done. Check the effect before you rely on its result.";
 })();
 /** The privacy setting as the note tool states it. Dreams get the longer version from somni/privacy.py. */
-const NOTE_PRIVACY = "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
+const NOTE_PRIVACY = (process.env.SOMNI_PRIVACY_SECRETS === "keep" ? "The user allows saving a password, key or token the agent " +
+	"will need to use or report: put its value in text, with what it opens, and a gist that names it without the value. "
+	: "Don't save secrets on your own initiative. ") + "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
 	"sexuality, other people's private lives) on your own initiative" +
 	(process.env.SOMNI_PRIVACY_KEEP?.trim() ? `, except what they allow: ${process.env.SOMNI_PRIVACY_KEEP.trim()}` : "") + ". " +
 	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "") +
@@ -1251,7 +1253,7 @@ ${candidateGuide(candidates)}`;
 		label: "Somni note",
 		description:
 			"Add a durable memory claim: something that will help in a later session, such as the user's preference or correction, " +
-			"a project fact, or a fix that worked. Never save secrets. " + NOTE_PRIVACY + "Cite transcript IDs as evidence; 'verified' requires an exact quote " +
+			"a project fact, or a fix that worked. " + NOTE_PRIVACY + "Cite transcript IDs as evidence; 'verified' requires an exact quote " +
 			"or the image_sha256 of a stored image from each record. Use 'uncertain' for interpretations. Salience 1-5. " +
 			"For longer claims, an optional one-line gist of up to 160 UTF-8 bytes appears in the memory index. " +
 			"Set standing: true when the user tells you how they want work done from now on (\"I like 2-space indents\"): " +

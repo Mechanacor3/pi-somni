@@ -4,8 +4,9 @@ Somni grows by itself, so it needs to know what not to keep. There are two kinds
 
 ## Secrets: masked
 
-Unless you [insist](#insisting), API keys, passwords, tokens and private keys are replaced with a note such as `[API key removed]` before anything is
-written, in every log, whatever your settings say. When that happens, Pi tells you.
+API keys, passwords, tokens and private keys are replaced with a note such as `[API key removed]` before anything is
+written, in every log. When that happens, Pi tells you. You can [turn this down](#turning-it-down), or
+[insist](#insisting) on one secret.
 
 This is pattern matching on your machine. It knows common key formats, private key blocks, logins inside URLs, and
 values given to names like `password` or `api_key`. It can miss a secret that looks like ordinary text, one inside a
@@ -13,6 +14,24 @@ picture, or the first part of a key that was cut off at the size limit of a long
 memory only: Pi's own session file and your model provider have already seen the message. Don't paste secrets you can
 avoid pasting, and change one that matters. Memories recorded before 0.12, and ones merged in from such a memory, were
 not checked.
+
+### Turning it down
+
+Some work needs the secret. An assistant that logs in for you has to know the password, and one that looks for leaked keys
+has to be able to say which key it found. `privacy.secrets` decides:
+
+| Value | Memory holds | For |
+|---|---|---|
+| `mask` (default) | `[API key removed]` | Most people |
+| `hint` | `[API key sk-p…9J0x removed]`: the first and last four characters of an API key. Other secrets stay masked | Finding leaked keys: enough to tell which one, not enough to use it |
+| `keep` | Everything, as it was said | An agent that has to log in, or report a secret in full |
+
+With `keep`, secrets are plain text in the memory folder, and your model provider sees them whenever they are recalled. Use
+it for the work that needs it, not everywhere: `SOMNI_PRIVACY_SECRETS=keep pi` turns it on for one session. Dreams are told
+to keep a value in one memory and out of the index, wiki and journal. `/somni-share` refuses secrets in every mode.
+
+A project's `.pi/somni.conf` can set this to `mask`, but can't loosen it. What was masked was never written, so `keep` doesn't
+bring it back. Going back to `mask` doesn't remove what was kept; `/somni-doctor` says how much there is.
 
 ## Sensitive details: your call
 

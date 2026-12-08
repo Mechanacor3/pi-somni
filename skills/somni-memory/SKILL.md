@@ -66,7 +66,8 @@ How to write one:
   (their preferences, how they work). Leave it out for facts about this project.
 - Salience 3 is an ordinary lesson. Use 4 for something that comes up often, and 1–2 for
   narrow cases.
-- Never save secrets, passwords, tokens or keys, even if the user shows you one.
+- Don't save passwords, tokens or keys on your own initiative, unless the `somni_note` tool says the user allows it
+  (`privacy.secrets: keep`). If they ask you to remember one, call `somni_note`; Pi asks them to confirm.
 - Leave out sensitive details (health, the user's money, ID numbers, religion, politics, sexuality, other people's
   private lives) unless `privacy.keep` allows them. When the user asks you to remember one, call `somni_note` with
   `"sensitive"` set to its kind (`health`, `money`, `id`, `belief`, `sexuality`, `other_person`, or `never` for what they

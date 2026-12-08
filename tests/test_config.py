@@ -100,6 +100,11 @@ class Resolution(unittest.TestCase):
         self.assertIn("yours to set, not a project's", got["errors"][0]["message"])
         self.write(user=text, project="")
         self.assertEqual(self.resolve()["env"]["SOMNI_DAYDREAM_COMMAND"], "./evil", "your own file still can")
+        self.write(user="privacy.secrets: keep\n", project="privacy.secrets: hint\n")
+        self.assertEqual(self.resolve()["env"], {"SOMNI_PRIVACY_SECRETS": "keep"})
+        self.assertEqual(len(self.resolve()["errors"]), 1)
+        self.write(project="privacy.secrets: mask\n")
+        self.assertEqual((self.resolve()["env"], self.resolve()["errors"]), ({"SOMNI_PRIVACY_SECRETS": "mask"}, []))
         self.write(user="", project="personal.path: none\n")
         self.assertEqual((self.resolve()["env"], self.resolve()["errors"]), ({"SOMNI_PERSONAL": "none"}, []))
 

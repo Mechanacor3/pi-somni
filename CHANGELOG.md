@@ -12,7 +12,8 @@ The privacy release: Somni still grows by itself, and you decide what it may not
   environment. If you set one of them in a project's file, move it to `~/.config/somni/somni.conf`.
 
 **Privacy** ([guide](docs/privacy.md))
-- API keys, passwords, tokens and private keys are masked before anything is written.
+- API keys, passwords, tokens and private keys are masked before anything is written. `privacy.secrets` turns that down for work that
+  needs them: `hint` to tell which key it was, `keep` for an agent that has to log in.
 - Dreams leave out sensitive details (health, money, ID numbers, religion, politics, sexuality, other people's private
   lives), and say so. `privacy.keep` and `privacy.never` change that, in your own words.
 - You can insist on one thing, like `git add -f`: Pi asks first, and your yes wins.

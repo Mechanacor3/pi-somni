@@ -136,6 +136,13 @@ def check_store(report, values, cwd, session=None):
     if limit and status["transcript_count"] > 0.9 * limit:
         report.add("warn", "store", f"the transcript holds {status['transcript_count']} of {limit} records",
                    "raise max_transcript_records in manifest.json limits, or archive the store")
+    records, held = memory.secrets_held()
+    if values["privacy.secrets"] == "keep":
+        report.add("info", "store", f"privacy.secrets is keep: passwords and keys are written to memory in full ({records} message(s) "
+                   f"and {held} memory(s) hold one); anyone who can read {_short(workspace)} can read them")
+    elif records or held:
+        report.add("warn", "store", f"{records} message(s) and {held} memory(s) hold what looks like a password or key, from before "
+                   "Somni masked them or while that was turned down", "change the ones that matter")
     if recent := memory.privacy_review():
         report.add("info", "store", f"dreams left out {len(recent)} thing(s) you said recently, for privacy "
                    f"({'; '.join(sorted({item['about'] for item in recent}))}); `/somni-doctor privacy` goes through them with you")

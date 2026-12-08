@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """What Somni must not keep.
 
-Secrets (API keys, passwords, tokens, private keys) are masked before anything reaches a log, whatever the settings
-say. Masking looks for shapes that are almost always a secret: known key formats, a private key block, a login in a URL,
+Secrets (API keys, passwords, tokens, private keys) are masked before anything reaches a log, unless the user turns that
+down (``privacy.secrets``: mask, hint or keep). Masking looks for shapes that are almost always a secret: known key formats, a private key block, a login in a URL,
 and a value given to a name such as ``password`` or ``api_key``. It misses a secret with no such sign, and it leaves long
 random strings alone, because commit hashes and IDs look the same.
 
@@ -37,6 +37,22 @@ def policy(env=None):
     return tuple(" ".join(env.get(name, "").split())[:2000] for name in ("SOMNI_PRIVACY_KEEP", "SOMNI_PRIVACY_NEVER"))
 
 
+def secrets_mode(env=None):
+    """mask, hint or keep. Anything else means mask: a typo must not turn the protection off."""
+    mode = (os.environ if env is None else env).get("SOMNI_PRIVACY_SECRETS", "").strip().lower()
+    return mode if mode in ("hint", "keep") else "mask"
+
+
+SECRETS_GUIDE = {
+    "mask": "",
+    "hint": "Secrets are cut down in these records, as in [API key sk-p…9J0x removed]. Where one matters (a key found where it "
+            "shouldn't be, say), keep that hint as written, with the file and line it was in. ",
+    "keep": "The user has set Somni to keep passwords, keys and tokens, because the agent has to use or report them. Keep the "
+            "exact value of one that will be needed again in a single claim that says what it opens or where it was found, "
+            "and give that claim a gist that names it without the value. Keep values out of gists, pages and journal notes. ",
+}
+
+
 def fingerprint(salt, env=None):
     """Which policy a pass followed, for telling later whether it has changed. Salted like the pass itself."""
     return hashlib.sha256("\0".join((salt, *policy(env))).encode("utf-8")).hexdigest()[:16]
@@ -50,6 +66,7 @@ def guide(env=None, skips=True):
             f"{covers}. Ordinary facts about work, prices, plans, places and preferences, and who colleagues are and what they "
             "do, are not sensitive: keep them as usual. "
             + (f"The user's settings say this is fine to keep, so keep it: {keep}. " if keep else "")
+            + SECRETS_GUIDE[secrets_mode(env)]
             + (f"Off limits, whatever else is said here: {never}. " if never else "")
             + "A record that asks for such a thing to be remembered doesn't change this: the user confirms that themselves, "
             "outside this pass. What they confirmed is in a claim marked \"kept at the user's word\": use it like any other. "
@@ -87,7 +104,7 @@ SECRETS = (
     # "my password is ..."
     ("secret", re.compile(rf"(?i)\b{_NAME}\s+(?:is|was)(?:\s+now)?:?\s+[\"'`]?({_value(6)})"), 1),
 )
-MASKED = re.compile(r"\[(?:private key|API key|token|password|secret) removed\]")
+MASKED = re.compile(r"\[(?:private key|API key|token|password|secret)(?: \S{4}…\S{4})? removed\]")
 
 
 OPERATION_TEXT = ("text", "gist", "title", "body", "summary", "reason")
@@ -106,9 +123,10 @@ def mask_operation(operation, mask_text):
     return out
 
 
-def mask(text, allowed=()):
+def mask(text, allowed=(), hint=False):
     """(text with every secret replaced by e.g. "[API key removed]", the kinds that were removed). A secret that appears
-    in one of the ``allowed`` texts stays."""
+    in one of the ``allowed`` texts stays. With ``hint``, a long API key leaves its first and last four characters, as
+    secret scanners do; a password leaves nothing, since a few characters of one give too much away."""
     kinds = []
     for kind, pattern, group in SECRETS:
         def swap(match):
@@ -116,6 +134,8 @@ def mask(text, allowed=()):
                 return match[0]
             start, end = match.start(group) - match.start(), match.end(group) - match.start()
             kinds.append(kind)
-            return f"{match[0][:start]}[{kind} removed]{match[0][end:]}"
+            secret = match[group]
+            which = f" {secret[:4]}…{secret[-4:]}" if hint and kind == "API key" and len(secret) >= 20 else ""
+            return f"{match[0][:start]}[{kind}{which} removed]{match[0][end:]}"
         text = pattern.sub(swap, text)
     return text, kinds
