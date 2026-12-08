@@ -111,6 +111,7 @@ ACTIONS_DIR = "actions"
 ACTION_OPS = frozenset({"define_action", "revise_action", "retire_action"})
 MAX_ACTION_FILE_BYTES = 16384
 ACTION_TOOLS_FILE = "action-tools.json"  # tool declarations seen in recording sessions; a cache, not evidence
+EVIDENCE_KINDS = ("quote", "image", "record")
 FAILURES_FILE = "dream-failures.jsonl"  # dream attempts that committed nothing; diagnostics, not evidence
 FAILURE_CAUSES = ("provider_error", "no_submission", "all_rejected", "invalid_submission", "budget_exhausted",
                   "timeout", "other")
@@ -241,6 +242,25 @@ class SomniError(ValueError):
 
 class StoreDamage(SomniError):
     """A log no longer matches its own hashes. Nothing a caller passed in explains it."""
+
+
+def _check_evidence_kind(item):
+    """Evidence may name its kind: a quote from the record's text, a stored image, or the record as a whole. The kind
+    must match what the citation holds. It isn't stored: the fields already say it."""
+    kind, ref = item["kind"], item["ref"]
+    quote, image = item.get("quote") is not None, item.get("image_sha256") is not None
+    if kind not in EVIDENCE_KINDS:
+        raise MemoryError(f"evidence kind {kind!r} for {ref} must be one of {', '.join(EVIDENCE_KINDS)}")
+    if kind == "quote" and not quote:
+        raise MemoryError(f"evidence for {ref} is of kind quote but has none: copy the exact words from the record into "
+                          '"quote", or use kind record')
+    if kind == "image" and not image:
+        raise MemoryError(f"evidence for {ref} is of kind image but names none: put the image's digest in "
+                          '"image_sha256", or use kind record')
+    extra = [name for name, there in (("quote", quote and kind != "quote"), ("image_sha256", image and kind != "image")) if there]
+    if extra:
+        raise MemoryError(f"evidence for {ref} is of kind {kind} but also has {' and '.join(extra)}: leave it out, or cite "
+                          "the record once more for it")
 
 
 def _fault(exc):
@@ -1181,11 +1201,13 @@ class SomniMemory:
         normalized = []
         seen = set()
         for item in evidence:
-            if not isinstance(item, dict) or set(item) - {"ref", "quote", "image_sha256"}:
-                raise MemoryError("evidence must contain ref and optional quote or image_sha256")
+            if not isinstance(item, dict) or set(item) - {"ref", "kind", "quote", "image_sha256"}:
+                raise MemoryError("evidence must contain ref and optional kind, quote or image_sha256")
             ref, quote = item.get("ref"), item.get("quote")
             if not isinstance(ref, str) or not EVIDENCE_ID.fullmatch(ref):
                 raise MemoryError(f"evidence reference {ref!r} is not a transcript ID such as t000123")
+            if "kind" in item:
+                _check_evidence_kind(item)
             if ref not in records:
                 horizon = getattr(records, "horizon", None)
                 raise MemoryError(f"evidence reference {ref!r} is after this pass's snapshot ({horizon})"
@@ -1194,16 +1216,22 @@ class SomniMemory:
                 quote = _locate_quote(records[ref]["text"], quote) or quote
             if quote is not None and (not isinstance(quote, str) or not quote or quote not in records[ref]["text"]):
                 raise MemoryError(f"evidence quote for {ref} must occur exactly in that record")
-            if ref in seen:  # a record cited twice (two quotes from it): its first citation stands
-                continue
             digest = item.get("image_sha256")
+            if ref in seen:
+                # A record cited twice: its first quote and first image stand, and one of each can stand together.
+                first = next(n for n in normalized if n["ref"] == ref)
+                if quote is not None:
+                    first.setdefault("quote", quote)
+                if digest is not None and "image_sha256" not in first:
+                    first["image_sha256"] = _resolve_digest(records[ref], ref, digest)
+                continue
             if "image_sha256" in item:
                 digest = _resolve_digest(records[ref], ref, digest)
-            if status == "verified" and quote is None and digest is None:
-                raise MemoryError("verified claims require an exact quote or stored image for every evidence reference")
             normalized.append({"ref": ref, **({"quote": quote} if quote is not None else {}),
                                **({"image_sha256": digest} if digest is not None else {})})
             seen.add(ref)
+        if status == "verified" and not all("quote" in item or "image_sha256" in item for item in normalized):
+            raise MemoryError("verified claims require an exact quote or stored image for every evidence reference")
         return normalized
 
     @staticmethod
@@ -2210,7 +2238,7 @@ class SomniMemory:
             if problem is None:
                 evidence.append(item)
                 continue
-            evidence.append({key: value for key, value in item.items() if key != "image_sha256"})
+            evidence.append({key: value for key, value in item.items() if key not in ("image_sha256", "kind")})
             changes.append({"index": index, "ref": item["ref"], "reason": problem[:200]})
         if not changes:
             return operation

@@ -170,7 +170,7 @@ const MAX_RECORD_IMAGES = 4;
 const IMAGE_BYTES = process.env.SOMNI_IMAGE_BYTES ?? "262144";
 const IMAGE_MAX_EDGE = process.env.SOMNI_IMAGE_MAX_EDGE ?? "0";
 const Evidence = Type.Array(Type.Object({
-	ref: Type.String(), quote: Type.Optional(Type.String()), image_sha256: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+	ref: Type.String(), kind: Type.Optional(Type.Union([Type.Literal("quote"), Type.Literal("image"), Type.Literal("record")])), quote: Type.Optional(Type.String()), image_sha256: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 }), { minItems: 1, maxItems: 16 });
 
 type RecordContext = { tags?: string[]; run_label?: string; run_labels?: string[] };
