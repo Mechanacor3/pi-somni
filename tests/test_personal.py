@@ -8,6 +8,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from tests.test_journal import Clock  # noqa: E402
 from somni.store import SomniError, SomniMemory, _handle_request, _layered_index, _open_personal  # noqa: E402
 
 SECTION = "From the user's personal memory"
@@ -49,7 +50,7 @@ class PersonalTest(unittest.TestCase):
         personal = SomniMemory(self.personal.workspace, "personal").load()  # the copied record's chain verifies
         copy = personal.transcript[0]
         self.assertEqual((copy["source"], copy["text"], copy["imported"]["ref"]),
-                         ("ordinary_observation", "USER: I like 2-space indents, everywhere", said))
+                         ("ordinary_observation", "USER: I like 2-space indents", said))
         self.assertTrue(personal.claims["n000001"]["standing"])
         self.assertEqual(list(self.a.load().claims), ["n000001"])  # the project keeps only its own lesson
         self.assertEqual(self.a.dreams[-1]["operation_count"], 1)
@@ -105,12 +106,106 @@ class PersonalTest(unittest.TestCase):
                                 personal=self.personal)
         self.assertEqual([r["id"] for r in found], ["p:t000001"])
 
-    def test_without_a_personal_store_a_dream_keeps_a_personal_claim_in_the_project(self):
+    def test_personal_scope_never_falls_back_to_the_project(self):
         said, = self.session(self.a, ("ordinary_observation", "USER: I like tabs"))
-        _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
-            {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
-             "evidence": [{"ref": said}]}]})}, writable=True)
-        self.assertIn("Use tabs.", [c["text"] for c in self.a.load().claims.values()])
+        with self.assertRaisesRegex(SomniError, "personal memory is off"):
+            _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+                {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
+                 "evidence": [{"ref": said}]}]})}, writable=True)
+        self.assertEqual(self.a.load().claims, {})
+
+    def test_scoped_recall_and_literal_ids_when_the_project_has_many_matches(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: I prefer t000042 examples. Private project details."))
+        def add(text):
+            return {"op": "add", "text": text, "status": "verified", "evidence": [{"ref": ref, "quote": "t000042 examples"}]}
+        self.dream(self.a, add("Project examples"), add("Other examples"),
+                   {**add("Prefer t000042 examples"), "scope": "personal"})
+        def recall(query, scope="both"):
+            return _handle_request(self.a, "recall", {"scope": scope, "query": query, "limit": 2},
+                                   writable=True, personal=self.personal)
+        self.assertEqual([h["id"] for h in recall("examples")], ["n000001", "p:n000001"])
+        self.assertEqual(len(recall("examples", "project")), 2)
+        self.assertEqual(len(recall("examples", "personal")), 1)
+        self.assertEqual(recall("n000001")[0]["text"], "Project examples")
+        fact, = recall("p:n000001")
+        self.assertEqual(fact["text"], "Prefer t000042 examples")
+        self.assertIn("Prefer t000042 examples", _layered_index(self.b.load(), self.personal, 4000))
+        self.assertEqual(fact["evidence"], [{"ref": "p:t000001", "quote": "t000042 examples"}])
+        with self.assertRaisesRegex(SomniError, "personal"):
+            recall("p:n000001", "project")
+        record, = _handle_request(self.b, "search", {"query": "p:t000001", "limit": 1}, writable=True, personal=self.personal)
+        self.assertNotIn("imported", record)
+        self.assertNotIn("Private", str(record))
+
+    def test_failed_claims_leave_no_excerpts_or_cross_scope_changes(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: Keep it brief. Unrelated."))
+        good = {"op": "add", "scope": "personal", "text": "Brief", "status": "verified",
+                "evidence": [{"ref": ref, "quote": "Keep it brief"}]}
+        bad = {**good, "salience": 999, "evidence": [{"ref": ref, "quote": "Unrelated"}]}
+        for operation in [bad, {**good, "evidence": [{"ref": ref, "quote": "made up"}]}]:
+            with self.assertRaises(SomniError):
+                self.dream(self.a, operation)
+        self.assertFalse(self.personal.load().transcript)
+        for invalid in [bad, {**bad, "scope": "project"}]:
+            with self.assertRaisesRegex(SomniError, "nothing committed"):
+                _handle_request(self.a, "dream", {"check": True, "proposal_json": json.dumps(
+                    {"schema": 1, "operations": [good, invalid]})}, writable=True, personal=self.personal)
+        self.assertFalse(self.personal.load().transcript)
+        duplicate = {**good, "evidence": good["evidence"] + bad["evidence"]}
+        self.dream(self.a, duplicate, bad, {**good, "scope": "project"})
+        self.assertNotIn("Unrelated", str(self.personal.load().transcript))
+        for update in ({"claim_id": "n000001"}, {"claim_id": "p:n000001", "scope": "project"},
+                       {"claim_id": "p:n000001", "links": ["n000001"]}):
+            with self.assertRaises(SomniError):
+                self.dream(self.a, {**good, "op": "correct", **update})
+        self.assertEqual(len(self.personal.load().claims), 1)
+
+    def test_personal_ref_and_local_ref_do_not_collide_and_a_later_quote_is_preserved(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: tea, coffee, unrelated"))
+        op = {"op": "add", "scope": "personal", "text": "Likes tea", "status": "verified",
+              "evidence": [{"ref": ref, "quote": "tea"}]}
+        self.dream(self.a, op)
+        self.dream(self.a, {**op, "text": "Likes tea and coffee", "evidence": [
+            {"ref": "p:t000001", "quote": "tea"}, {"ref": ref, "quote": "coffee"}]})
+        personal = self.personal.load()
+        self.assertEqual([e["ref"] for e in personal.claims["n000002"]["evidence"]], ["t000001", "t000002"])
+        self.assertNotIn("unrelated", str(personal.transcript))
+
+    def test_catching_up_an_old_project_cannot_roll_back_a_newer_preference(self):
+        with Clock("2026-11-01T09:00:00Z"):
+            old, = self.session(self.a, ("ordinary_observation", "USER: I drink tea"))
+        with Clock("2026-11-02T09:00:00Z"):
+            new, = self.session(self.b, ("ordinary_observation", "USER: I drink coffee now"))
+        self.dream(self.b, {"op": "add", "scope": "personal", "text": "Drinks coffee", "status": "verified",
+                            "evidence": [{"ref": new, "quote": "I drink coffee now"}]})
+        with self.assertRaisesRegex(SomniError, "new evidence"):
+            self.dream(self.a, {"op": "update", "claim_id": "p:n000001", "text": "Drinks tea", "status": "verified",
+                                "evidence": [{"ref": old, "quote": "I drink tea"}]})
+        self.assertEqual(self.personal.load().claims["n000001"]["state"], "active")
+        self.assertEqual(len(self.personal.transcript), 1)
+
+    def test_a_page_links_to_its_own_claim_and_is_hidden_when_that_claim_is_stale(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: Release on Fridays"))
+        self.dream(self.a, {"op": "add", "text": "Release on Fridays", "status": "verified",
+                            "evidence": [{"ref": ref, "quote": "on Fridays"}]},
+                   {"op": "page", "slug": "ops/calendar", "title": "Schedule", "body": "Fridays [n000001]", "claims": []})
+        def page(memory):
+            return _handle_request(memory, "recall", {"query": "page:ops/calendar", "limit": 1}, writable=True, personal=self.personal)
+        self.assertEqual(page(self.a)[0]["claims"], ["n000001"])
+        self.assertEqual(page(self.b), [])
+        self.dream(self.a, {"op": "retract", "claim_id": "n000001", "reason": "Wrong", "evidence": [{"ref": ref}]})
+        self.assertEqual(page(self.a), [])
+
+    def test_project_documentation_refuses_personal_references(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: write a guide"))
+        day = self.a.journal_day("today")["date"]
+        with self.assertRaisesRegex(SomniError, "personal"):
+            self.a.write_journal(day, f"Guide [{ref}] [p:n000001]")
+        with self.assertRaisesRegex(SomniError, "personal"):
+            self.dream(self.a, {"op": "page", "slug": "guide", "title": "Guide", "body": "[p:n000001]", "claims": []})
+        with self.assertRaisesRegex(SomniError, "wiki pass"):
+            _handle_request(self.a, "dream", {"wiki_only": True, "proposal_json": json.dumps(
+                {"schema": 1, "operations": [{"op": "add", "scope": "personal"}]})}, writable=True, personal=self.personal)
 
 
 if __name__ == "__main__":

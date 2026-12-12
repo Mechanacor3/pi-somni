@@ -2,6 +2,16 @@
 
 ## 0.12.1 (unreleased)
 
+- **One journal across projects.** List projects in [`journal.projects`](docs/journal.md#one-personal-journal-across-projects)
+  and open `/somni-timeline yesterday`. Search a week with `somni journal --days 7 --find launch`.
+  Each project keeps its own citations. Catch-up now revisits days where work continued after the entry was written.
+- **Private reflections.** Use `/somni-reflect` or `somni journal --note -` to append your own words to a day.
+  Reflections stay in your personal vault, outside automatic model prompts, facts and the project wiki.
+- **Project docs and personal facts.** Search either with `somni_recall` or see both together. Open a page by
+  `page:slug`, follow a claim like `n000004` or `p:n000004`, and check the evidence IDs in the result.
+  An older project backlog can no longer roll back a newer personal fact with older evidence alone.
+- **Personal evidence.** New imports keep the words cited for a fact and leave unrelated text behind.
+  Existing copies are unchanged. Personal writes now fail when personal memory is off.
 - **Safer merges.** Two forks can write different messages or claims in the same second. Erasing one could
   remove the other on merge. Somni now distinguishes them using the random value it gave each entry when it was
   written. For [older copies](docs/containers.md), check the new list of affected IDs in `somni merge --dry-run`.
@@ -11,7 +21,7 @@
   finishes deleting any pictures that no surviving message uses.
 - **Secret masking.** Somni now catches quoted passwords and passphrases containing spaces, including when
   checking a share. This applies to new writes. It doesn't scrub existing logs.
-- **Confirmation.** Pi shows the proposed index summary along with the private note before you agree to save it.
+- **Confirmation.** Before you save a sensitive note, Pi shows its scope, proposed index summary and any personal evidence quotes.
 - **Claim checks.** A partial verdict stays partial even if the checker rewords the doubt. Claims stay uncertain
   when the checker is unavailable or gives duplicate verdicts.
 - **Store checks.** Detect same-length edits to small live logs even when the filesystem records identical timestamps.

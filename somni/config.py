@@ -181,8 +181,11 @@ SETTINGS = (
             default_text="lessons from the newest records: what you said, facts found, steps that worked or failed"),
     Setting("daydreams.command", "SOMNI_DAYDREAM_COMMAND", "str", "", "Command used to start the daydream's Pi",
             default_text="the running Pi", own=True),
+    Setting("journal.projects", "SOMNI_JOURNAL_PROJECTS", "list", [],
+            "Named project directories for the [combined journal](journal.md), e.g. `[garden=~/work/garden, shop=~/work/shop]`",
+            default_text="`[]`", own=True),
     Setting("journal.auto", "SOMNI_JOURNAL", "enum", "auto",
-            "Write the [daily journal](journal.md) in the background for recent past days that have none. `auto` does "
+            "Write the [daily journal](journal.md) in the background for recent past days with missing or stale entries. `auto` does "
             "it in interactive Pi, `on` in every mode, `off` leaves it to `/somni-journal`",
             choices=("auto", "on", "off")),
     Setting("journal.catch_up_days", "SOMNI_JOURNAL_CATCH_UP_DAYS", "int", 3,

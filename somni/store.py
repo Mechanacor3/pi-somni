@@ -1503,7 +1503,7 @@ class SomniMemory:
     # --- The daily journal: notes about one day, from that day's whole transcript (see docs/journal.md). ---
 
     def records_of_day(self, day):
-        return [r for r in self.transcript if _local_day(r["at"]) == day]
+        return [r for r in self.transcript if _local_day(r["at"]) == day and not _is_erased(r)]
 
     def journal_day(self, day, budget=JOURNAL_DAY_BYTES):
         """What a journal pass reads: the day's records (whole, or evenly clipped when the day is long), the claims
@@ -1536,7 +1536,7 @@ class SomniMemory:
             today, last = _today(), {}
             for record in self.transcript:
                 day = _local_day(record["at"])
-                if day and day < today:
+                if day and day < today and not _is_erased(record):
                     last[day] = record["seq"]
             out = []
             for day in sorted(last, reverse=True)[:limit]:
@@ -1551,6 +1551,8 @@ class SomniMemory:
         _check_day(day)
         if not isinstance(body, str) or not body.strip():
             raise MemoryError("a journal entry needs a body: notes about the day")
+        if re.search(r"\bp:[nt]\d{6}\b", body):
+            raise MemoryError("a project journal cannot cite personal memory")
         body = self._mask(body.strip())
         if len(body.encode("utf-8")) > MAX_JOURNAL_BYTES:
             raise MemoryError(f"a journal entry is at most {MAX_JOURNAL_BYTES} bytes")
@@ -1558,6 +1560,8 @@ class SomniMemory:
             self._load_locked()
             if day > _today():
                 raise MemoryError(f"{day} hasn't happened yet (today is {_today()})")
+            if self.journal.get(day, {}).get("reflection"):
+                raise MemoryError("a sourced entry cannot replace a personal reflection")
             records = {r["id"]: r for r in self.records_of_day(day)}
             if not records:
                 raise MemoryError(f"nothing was recorded on {day} (days are local time)")
@@ -1580,19 +1584,40 @@ class SomniMemory:
             entry = {"date": day, "body": body, "records": cited, "claims": claims,
                      "through": max(r["seq"] for r in records.values()),
                      "version": previous["version"] + 1 if previous else 1}
-            seq = self.state.get("journal_events", 0) + 1
-            event = {"schema": SCHEMA, "seq": seq, "op": "entry", "entry": entry, "at": _stamp(_now()),
-                     "prev_sha256": self.state.get("journal_head", ZERO_HASH), **_salt()}
-            path = self.store / "journal.jsonl"
-            if not os.path.lexists(path):
-                os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-            self._commit_logs({"journal.jsonl": [_encode_log_record(event)]},
-                              {**self.state, "journal_events": seq, "journal_head": sha(event)})
-            self._load_locked(force=True)
-            self.write_vault()
-            return {"date": day, "version": entry["version"], "records_that_day": len(records),
-                    "records_cited": len(cited), "claims_cited": len(claims), "uncited_lines": len(uncited),
-                    "path": f"{VAULT_DIR}/{_journal_note(day)}.md"}
+            return self._save_journal(entry, len(records), len(uncited))
+
+    def reflect(self, day, text):
+        """A user-authored journal entry. Only the local journal command calls this, never a dream or note tool."""
+        _check_day(day)
+        if self.subject_id != PERSONAL_SUBJECT or day > _today() or not text.strip():
+            raise MemoryError("a reflection needs personal memory, a day through today and some text")
+        with self._locked():
+            self._load_locked()
+            previous = self.journal.get(day)
+            if previous and not previous.get("reflection"):
+                raise MemoryError("this personal day already has a sourced entry")
+            body = ((previous["body"] + "\n\n") if previous else "") + self._mask(text.strip())
+            if len(body.encode("utf-8")) > MAX_JOURNAL_BYTES:
+                raise MemoryError(f"a day's reflections can be at most {MAX_JOURNAL_BYTES} bytes")
+            entry = {"date": day, "body": body, "records": [], "claims": [], "reflection": True,
+                     "through": self.state["transcript_count"], "version": previous["version"] + 1 if previous else 1}
+            return self._save_journal(entry, 0, 0)
+
+    def _save_journal(self, entry, record_count, uncited):
+        day = entry["date"]
+        seq = self.state.get("journal_events", 0) + 1
+        event = {"schema": SCHEMA, "seq": seq, "op": "entry", "entry": entry, "at": _stamp(_now()),
+                 "prev_sha256": self.state.get("journal_head", ZERO_HASH), **_salt()}
+        path = self.store / "journal.jsonl"
+        if not os.path.lexists(path):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        self._commit_logs({"journal.jsonl": [_encode_log_record(event)]},
+                          {**self.state, "journal_events": seq, "journal_head": sha(event)})
+        self._load_locked(force=True)
+        self.write_vault()
+        return {"date": day, "version": entry["version"], "records_that_day": record_count,
+                "records_cited": len(entry["records"]), "claims_cited": len(entry["claims"]), "uncited_lines": uncited,
+                "path": f"{VAULT_DIR}/{_journal_note(day)}.md"}
 
     @staticmethod
     def _broken_wiki_links(pages):
@@ -1618,6 +1643,8 @@ class SomniMemory:
             raise MemoryError("page title must be 1-160 characters")
         if not isinstance(body, str) or not body.strip() or len(body.encode("utf-8")) > MAX_PAGE_BYTES:
             raise MemoryError(f"page body must be 1-{MAX_PAGE_BYTES} bytes")
+        if re.search(r"\bp:[nt]\d{6}\b", body):
+            raise MemoryError("a project page cannot cite personal memory")
         refs = op["claims"]
         if not isinstance(refs, list) or not all(isinstance(r, str) for r in refs):
             raise MemoryError("page claims must be a list of claim ids")
@@ -1693,7 +1720,7 @@ class SomniMemory:
 
         for day, entry in sorted(self.journal.items()):
             note = _journal_note(day)
-            text = CLAIM_CITE.sub(lambda m: link(note, "claims", m.group(1), m.group(1))
+            text = entry["body"] if entry.get("reflection") else CLAIM_CITE.sub(lambda m: link(note, "claims", m.group(1), m.group(1))
                                   if m.group(1) in claims else m.group(0), entry["body"])
             weekday = _dt.date.fromisoformat(day).strftime("%A")
             fm = ["---", f"title: \"Journal {day}\"", f"date: {day}", f"version: {entry['version']}",
@@ -2126,39 +2153,47 @@ class SomniMemory:
             self._records_by_id.update(zip(ids, records))
         return ids
 
-    def import_records(self, records, origin):
-        """Copy records from another store (a project) into this one (the personal store), so a personal claim can
-        quote them. A copy keeps the source, text, time, run label and tags, and names the store and record it came
-        from with that record's hash. A record imported before maps to its earlier copy. Works in any phase: the
-        personal store has no session of its own. Returns {original id: id here}."""
-        if not isinstance(origin, str) or not origin or len(origin) > 1024:
+    def _plan_excerpts(self, records, origin, operations):
+        """Stage just the cited words. The original hash still connects a copy to its source for amnesia."""
+        if not origin or len(origin) > 1024:
             raise MemoryError("import origin must be a store path")
-        with self._locked():
-            self._load_locked()
-            known = {(r["imported"]["from"], r["imported"]["sha256"]): r["id"] for r in self.transcript if "imported" in r}
-            seq, head, encoded, added, mapping = self.state["transcript_count"], self.state["transcript_head"], [], [], {}
-            for original in records:
-                digest = _record_hash(original)
-                if (origin, digest) in known:
-                    mapping[original["id"]] = known[(origin, digest)]
-                    continue
-                seq += 1
-                copy = {"schema": SCHEMA, "seq": seq, "id": f"t{seq:06d}", "source": original["source"],
-                        "at": original.get("at", _stamp(_now())), "text": self._mask(original["text"]), "prev_sha256": head, **_salt(),
-                        **{key: original[key] for key in ("run_label", "tags", "outcome", "tool_ok") if key in original},
-                        "imported": {"from": origin, "ref": original["id"], "sha256": digest}}
-                head = sha(copy)
-                encoded.append(_encode_log_record(copy))
-                added.append(copy)
-                known[(origin, digest)] = mapping[original["id"]] = copy["id"]
-            if seq > self._limit("max_transcript_records"):
-                raise MemoryError("transcript record limit reached")
-            if added:
-                self._commit_logs({"transcript.jsonl": encoded},
-                                  {**self.state, "transcript_count": seq, "transcript_head": head})
-                self.transcript.extend(added)
-                self._records_by_id.update((r["id"], r) for r in added)
-        return mapping
+        quotes, known = {}, {}
+        for op in operations:
+            for item in op.get("evidence", []):
+                if not item["ref"].startswith(PERSONAL):
+                    words = quotes.setdefault(item["ref"], [])
+                    if item.get("quote") and item["quote"] not in words:
+                        words.append(item["quote"])
+        for r in self.transcript:
+            if r.get("imported", {}).get("from") == origin and not _is_erased(r):
+                known.setdefault(r["imported"]["sha256"], []).append(r)
+        seq, head, added, mapping = self.state["transcript_count"], self.state["transcript_head"], [], {}
+        for ref, words in sorted(quotes.items()):
+            original = records[ref]
+            digest = _record_hash(original)
+            previous = next((r for r in known.get(digest, []) if all(q in r["text"] for q in words)), None)
+            if previous:
+                mapping[ref] = previous["id"]
+                continue
+            seq += 1
+            text = "\n…\n".join(words) or "[source cited without a quote]"
+            if _user_words(original) and not text.startswith("USER: "):
+                text = "USER: " + text
+            if len(text.encode()) > self._limit("max_record_bytes"):
+                raise MemoryError("personal excerpts are too long, cite shorter quotes")
+            copy = {"schema": SCHEMA, "seq": seq, "id": f"t{seq:06d}", "source": original["source"],
+                    "at": original.get("at", _stamp(_now())), "text": self._mask(text), "prev_sha256": head, **_salt(),
+                    **({"tags": ["contributor"]} if original["source"] == "ordinary_observation" and not _user_words(original) else {}),
+                    "imported": {"from": origin, "ref": ref, "sha256": digest}}
+            head = sha(copy)
+            added.append(copy)
+            mapping[ref] = copy["id"]
+        if seq > self._limit("max_transcript_records"):
+            raise MemoryError("transcript record limit reached")
+        mapped = [{**op, "evidence": [{**item, "ref": mapping.get(item["ref"], _strip_personal(item["ref"]))}
+                                      for item in op["evidence"]]} if "evidence" in op else op for op in operations]
+        return mapped, mapping, added, {"records": [_encode_log_record(r) for r in added], "count": seq, "head": head,
+                                        "bound": seq, "bound_head": head}
 
     def record_outcome(self, text, *, by=None, verdict=None, run_label=None, tags=None, images=(),
                        image_bytes=DEFAULT_IMAGE_BYTES, resize=None):
@@ -2701,7 +2736,7 @@ class SomniMemory:
             dream["operation_count"] += page_ops
         if rejected:
             dream["rejected"] = rejected
-        if merge is not None:
+        if merge is not None and "report" in merge:
             dream["merge"] = merge["report"]
         note_bytes = [_encode_log_record(event) for event in note_events]
         wiki_bytes = [_encode_log_record(event) for event in wiki_events]
@@ -2914,6 +2949,8 @@ class SomniMemory:
         candidates = [claim for claim in self.claims.values() if claim["state"] in ("active", "past")]
         if not candidates:
             return []
+        if CLAIM_ID.fullmatch(query.strip()):
+            candidates = [claim for claim in candidates if claim["id"] == query.strip()]
         contexts = {claim["id"]: _claim_labels(claim) for claim in candidates}
         docs = [_terms(" ".join([claim["text"], *contexts[claim["id"]]])) for claim in candidates]
         scores = {claim["id"]: score for score, claim in _bm25(docs, candidates, query)}
@@ -2921,7 +2958,7 @@ class SomniMemory:
         hits = []
         for claim in candidates:
             score = scores.get(claim["id"], 0) * (1 + 0.1 * claim["salience"]) * (1 if claim["state"] == "active" else 0.5)
-            exact = any(phrase == label.casefold() for label in contexts[claim["id"]])
+            exact = claim["id"] == query.strip() or any(phrase == label.casefold() for label in contexts[claim["id"]])
             if exact or score:
                 hits.append((exact, score, claim))
         hits.sort(key=lambda item: (-item[0], -item[1], -item[2]["salience"], item[2]["id"]))
@@ -3423,7 +3460,7 @@ class SomniMemory:
             budget -= size
         return lines
 
-    def inject(self, max_bytes=DEFAULT_INJECTION_BYTES, *, query="", words=None):
+    def inject(self, max_bytes=DEFAULT_INJECTION_BYTES, *, query="", words=None, prefix=""):
         """The bounded index injected before each agent turn.  ``words`` names the action
         words registered as tools in this session; up to five are listed, ranked by the query."""
         _validate_index_request(max_bytes, query)
@@ -3436,7 +3473,7 @@ class SomniMemory:
                        "you know unless something newer says otherwise: answer with it and give its date.\n")
         lines = [header]
         remaining = max_bytes - len(header.encode("utf-8"))
-        standing_lines, shown = self._index_standing(active, timing, remaining // 3)
+        standing_lines, shown = self._index_standing(active, timing, remaining // 3, prefix)
         lines += standing_lines
         remaining -= sum(len(line.encode("utf-8")) for line in standing_lines)
         active = [claim for claim in active if claim["id"] not in shown]
@@ -3479,13 +3516,13 @@ class SomniMemory:
 
         omitted = 0
         for claim in active:
-            refs = ",".join(item["ref"] for item in claim["evidence"])
+            refs = ",".join(prefix + item["ref"] for item in claim["evidence"])
             labels = ", ".join(_claim_labels(claim))
             context = f" (context: {labels[:160]})" if labels else ""
             text = claim.get("gist", claim["text"])
             when = f" ({timing[claim['id']]})" if timing[claim["id"]] else ""
             backed = ", outcome-backed" if self.outcome_refs(claim) else ""
-            line = (f"- {claim['id']} [{claim['status']}{backed}; salience={claim['salience']}; evidence={refs}] "
+            line = (f"- {prefix}{claim['id']} [{claim['status']}{backed}; salience={claim['salience']}; evidence={refs}] "
                     f"{text}{when}{context}\n")
             size = len(line.encode("utf-8"))
             if size > remaining:
@@ -3500,7 +3537,7 @@ class SomniMemory:
         return "".join(lines)
 
     @staticmethod
-    def _index_standing(active, timing, budget):
+    def _index_standing(active, timing, budget, prefix):
         """Lines for standing claims, listed whatever the query: how the user wants work done shouldn't depend on the
         prompt mentioning it. Returns the lines and the IDs shown; one that doesn't fit stays in the ranked list."""
         standing = sorted((c for c in active if c.get("standing")), key=lambda c: (-c["salience"], c["id"]))
@@ -3510,9 +3547,9 @@ class SomniMemory:
                  "says otherwise):\n"]
         used, shown = len(lines[0].encode("utf-8")), set()
         for claim in standing:
-            refs = ",".join(item["ref"] for item in claim["evidence"])
+            refs = ",".join(prefix + item["ref"] for item in claim["evidence"])
             when = f" ({timing[claim['id']]})" if timing.get(claim["id"]) else ""
-            line = f"- {claim['id']} [standing; evidence={refs}] {claim.get('gist', claim['text'])}{when}\n"
+            line = f"- {prefix}{claim['id']} [standing; evidence={refs}] {claim.get('gist', claim['text'])}{when}\n"
             size = len(line.encode("utf-8"))
             if used + size > budget:
                 continue
@@ -3979,7 +4016,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                   **({"gist": args["gist"]} if "gist" in args else {}),
                   **({"standing": True} if args.get("standing") else {})}
             if personal is None:
-                raise MemoryError("personal memory is off in this session; save the note without scope")
+                raise MemoryError("personal memory is off in this session")
             _, layered = _dream_layered(memory, personal, {"schema": 1, "operations": [op]}, project_pass=False,
                                         insisted=args.get("insisted") is True or ())
             if layered["rejected"] or not layered["personal"]:
@@ -4001,6 +4038,10 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             parsed = _loads_closed(proposal)
         except ValueError as exc:
             raise MemoryError(f"proposal_json is not valid JSON ({exc}); nothing committed") from None
+        if args.get("wiki_only") and isinstance(parsed, dict) and isinstance(parsed.get("operations"), list):
+            if any(not isinstance(op, dict) or op.get("op") not in ("page", "drop_page") or _is_personal(op)
+                   for op in parsed["operations"]):
+                raise MemoryError("a wiki pass only writes project pages")
         if args.get("redreamed") and args.get("check") is True and isinstance(args.get("allowed"), dict):
             operations = parsed.get("operations") if isinstance(parsed, dict) else None
             cited = {item.get("ref") for op in operations or [] if isinstance(op, dict) and op.get("op") in ("add", "correct", "update")
@@ -4066,25 +4107,22 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                               words=_index_word_names(args) if actions else None)
     elif method == "search":
         query = args["query"]
-        if personal is not None and isinstance(query, str) and query.strip().startswith(PERSONAL):
+        if isinstance(query, str) and query.strip().startswith(PERSONAL):
+            if personal is None:
+                raise MemoryError("personal memory is off in this session")
             return [_personal_record(r) for r in personal.load().search(query.strip()[len(PERSONAL):], args["limit"])]
         return memory.load().search(query, args["limit"])
     elif method == "claims":
         return memory.load().claims_by_id(args.get("ids", []))
     elif method == "unchecked_claims":
-        return memory.load().unchecked_claims()
+        return memory.load().unchecked_claims() + ([_personal_claim(c) for c in personal.load().unchecked_claims()]
+                                                   if personal is not None else [])
     elif method == "day_lessons":
         return memory.load().day_lessons()
     elif method == "merge_conflicts":
         return memory.load().merge_conflicts()
     elif method == "recall":
-        memory.load()
-        query, limit = args["query"], args["limit"]
-        hits = memory.recall_pages(query, limit) + memory.recall(query, limit)
-        if personal is not None:
-            personal.load()
-            hits += [_personal_claim(c) for c in personal.recall_pages(query, limit) + personal.recall(query, limit)]
-        return hits
+        return _layered_recall(memory, personal, args["query"], args["limit"], args.get("scope", "both"))
     elif method == "action_list" and actions:
         return [{key: word[key] for key in ("name", "description", "params", "uses", "source")}
                 for word in memory.load().action_words().values()]
@@ -4464,11 +4502,11 @@ def _layered_index(memory, personal, max_bytes, *, query="", words=None):
     section = ""
     budget = max_bytes // 3
     if budget >= 256 and any(c["state"] == "active" for c in personal.load().claims.values()):
-        lines = personal.inject(budget, query=query).splitlines(keepends=True)
+        lines = personal.inject(budget, query=query, prefix=PERSONAL).splitlines(keepends=True)
         body = [line for line in lines if line.startswith(("- ", "How the user wants"))]
         if body:
             section = ("From the user's personal memory (shared by all their projects; IDs start with p:):\n"
-                       + _personal_ids("".join(body)))
+                       + "".join(body))
             while section and len(section.encode("utf-8")) > budget:
                 section = section[:section.rstrip("\n").rfind("\n") + 1]
     project = memory.inject(max_bytes - len(section.encode("utf-8")), query=query, words=words)
@@ -4482,13 +4520,56 @@ def _layered_index(memory, personal, max_bytes, *, query="", words=None):
 
 
 def _personal_record(record):
-    return {**record, "id": PERSONAL + record["id"]}
+    return {**{k: record[k] for k in ("source", "at", "text", "forgotten") if k in record},
+            "id": PERSONAL + record["id"]}
 
 
 def _personal_claim(claim):
-    """A personal claim or page as a project session sees it: IDs and evidence refs prefixed with p:."""
-    out = json.loads(_personal_ids(json.dumps(claim)))
-    return {**out, "personal": True}
+    """Qualify references only. A literal ID in a quote must remain exactly as the user wrote it."""
+    out = {**claim, "personal": True}
+    for key in ("id", "until_ref", "replaces", "superseded_by"):
+        if out.get(key):
+            out[key] = PERSONAL + out[key]
+    for key in ("links", "merged_from", "claims", "outcome_evidence", "refs"):
+        if key in out:
+            out[key] = [PERSONAL + ref for ref in out[key]]
+    if "evidence" in out:
+        out["evidence"] = [{**item, "ref": PERSONAL + item["ref"]} for item in out["evidence"]]
+    if "history" in out:
+        out["history"] = [_personal_claim(c) for c in out["history"]]
+    return out
+
+
+def _layered_recall(memory, personal, query, limit, scope):
+    """Interleave independently ranked results. IDs are local to one store, even in a combined search."""
+    if (scope not in ("both", "personal", "project") or not isinstance(query, str) or len(query) > 2000
+            or type(limit) is not int or not 1 <= limit <= 50):
+        raise MemoryError("recall needs text, a limit and scope project, personal or both")
+    query = query.strip()
+    if query.startswith("page:"):
+        if scope == "personal":
+            raise MemoryError("wiki pages belong to the project")
+        slug = query[5:]
+        page = memory.load().pages.get(slug)
+        return [page] if page and slug not in memory.stale_pages() else []
+    if query.startswith(PERSONAL):
+        if scope == "project":
+            raise MemoryError("a p: reference is personal")
+        scope, query = "personal", _strip_personal(query)
+    elif CLAIM_ID.fullmatch(query) and scope == "both":
+        scope = "project"
+    if scope == "personal" and personal is None:
+        raise MemoryError("personal memory is off in this session")
+
+    local, mine = [], []
+    if scope != "personal":
+        memory.load()
+        if not CLAIM_ID.fullmatch(query):
+            local = memory.recall_pages(query, limit)
+        local += memory.recall(query, limit)
+    if personal is not None and scope != "project":
+        mine = [_personal_claim(c) for c in personal.load().recall(query, limit)]
+    return [layer[i] for i in range(limit) for layer in (local, mine) if i < len(layer)][:limit]
 
 
 def _whole(memory, refs):
@@ -4529,73 +4610,155 @@ def _claim_question(memory, personal, operations, passed):
     return _claimcheck_module().question(memory, personal, operations, lambda store, text, n: store.rivals(text, n), sources, passed)
 
 
+def _personal_operation(memory, personal, op, snapshot):
+    """Check both namespaces before assigning any new personal IDs."""
+    if op.get("op") not in ("add", "update", "correct", "retract", "promote", "merge"):
+        raise MemoryError("only claims belong in personal memory")
+    op = dict(op)
+    for key in ("claim_id", "claim_ids", "links"):
+        if key in op:
+            ids = [op[key]] if key == "claim_id" else op[key]
+            if not isinstance(ids, list) or any(not isinstance(i, str) or not i.startswith(PERSONAL) for i in ids):
+                raise MemoryError("personal targets and links need p: IDs, never mix stores")
+            op[key] = _strip_personal(op[key])
+    if "evidence" in op:
+        items = op["evidence"]
+        if not isinstance(items, list) or not 1 <= len(items) <= 16:
+            raise MemoryError("expected 1-16 personal evidence references")
+        normalized, sources = {}, []
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("ref"), str) or "image_sha256" in item:
+                raise MemoryError("cite a text record for a personal fact")
+            ref = item["ref"]
+            mine = ref.startswith(PERSONAL)
+            records = personal._records_by_id if mine else memory._records_by_id
+            local = _strip_personal(ref)
+            if local not in records or _is_erased(records[local]) or (not mine and snapshot is not None and records[local]["seq"] > snapshot):
+                raise MemoryError(f"evidence reference {ref!r} missing or outside this pass")
+            valid, = memory._validate_evidence([{**item, "ref": local}], records)
+            # Match _validate_evidence: keep only the first quote per source before staging any excerpts.
+            if ref not in normalized:
+                normalized[ref] = {**valid, "ref": ref}
+                sources.append(records[local])
+            elif "quote" in valid:
+                normalized[ref].setdefault("quote", valid["quote"])
+        op["evidence"] = list(normalized.values())
+        if op["op"] == "update" and isinstance(op.get("claim_id"), str) and (old := personal.claims.get(op["claim_id"])):
+            # Import order can differ from event order when another project catches up on old sessions.
+            prior = [personal._records_by_id[item["ref"]] for item in old["evidence"]]
+            cutoff = max(r.get("at", "") for r in prior)
+
+            def origin(record):
+                return record["imported"]["sha256"] if "imported" in record else _record_hash(record)
+
+            origins = {origin(r) for r in prior}
+            if not any(r.get("at", "") >= cutoff and origin(r) not in origins for r in sources):
+                raise MemoryError("a personal update needs new evidence dated at least as recently as the old fact")
+    return op
+
+
+def _personal_pass(memory, personal, operations, project, rejected, options):
+    """Commit accepted excerpts and claims together under one personal-store lock."""
+    checks, insisted = options.get("checks") or {}, options.get("insisted", ())
+    with personal._locked():
+        personal._load_locked()
+        if personal.state["phase"] != "closed" or personal.state["dream_count"] >= personal._limit("max_dream_passes"):
+            raise MemoryError("personal memory is open or at its dream pass limit")
+        pending = {}
+        for i, op in operations:
+            try:
+                op = _personal_operation(memory, personal, op, options.get("snapshot"))
+                if i in checks and checks[i]["verdict"] != "full":
+                    op["status"] = "uncertain"
+                pending[i] = personal._mask_operation(op, insisted is True)
+            except MemoryError as exc:
+                rejected.append({"index": i, "reason": f"personal: {str(exc)[:290]}"})
+        while pending:
+            if rejected and (options.get("check") or not options.get("partial")):
+                raise MemoryError("nothing committed: " + rejected[0]["reason"])
+            mapped, copies, added, imports = personal._plan_excerpts(memory._records_by_id, str(memory.store), pending.values())
+            skips = [{**op, "ref": copies[op["ref"]]} for _, op in project if isinstance(op, dict)
+                     and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
+            ops = mapped + skips[:MAX_DREAM_OPERATIONS - len(mapped)]
+            records = personal._records_by_id
+            personal._records_by_id = {**records, **{r["id"]: r for r in added}}
+            personal._image_downgrades = None
+            try:
+                prepared, next_claim, errors = personal._prepare_dream(ops, True, None, None)
+            finally:
+                personal._records_by_id = records
+            indexes = list(pending)
+            for error in errors:
+                if error["index"] >= len(indexes):
+                    raise MemoryError(error["reason"])
+                i = indexes[error["index"]]
+                rejected.append({"index": i, "reason": "personal: " + error["reason"]})
+                del pending[i]
+            if errors:
+                continue  # rebuild without any words quoted only by rejected operations
+            proposal = canonical({"schema": SCHEMA, "operations": ops}).encode()
+            if len(proposal) > MAX_INPUT_BYTES:
+                raise MemoryError("personal proposal exceeds byte limit")
+            if options.get("dry"):
+                return {}
+            checked = {body["id"]: checks[i] for i, (op, body) in zip(indexes, prepared) if op == "add" and i in checks}
+            allowed = True if insisted is True else {copies[r] for r in insisted if r in copies}
+            keep = {body["id"] for op, body in prepared if op == "add" and
+                    (allowed is True or any(item["ref"] in allowed for item in body["evidence"]))}
+            forget = personal._plan_forgetting(prepared)
+            personal._commit_dream(proposal, prepared, next_claim, [], merge=imports, checks=checked, insisted=keep,
+                                   forgot={str(seq): sha(stub) for seq, stub in forget.items()})
+            personal._load_locked(force=True)
+            if forget:
+                personal._write_forgotten(forget)
+            if personal.pages or os.path.isdir(personal.store / VAULT_DIR):
+                personal.write_vault()
+            return personal.dreams[-1]
+
+
 def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
-    """Apply a dream proposal across the project and personal stores. An operation goes to the personal store when
-    it says "scope": "personal" or targets a p: claim; the project records its evidence cites are copied there
-    first. The project pass is committed even when every operation went personal: it marks the records reviewed."""
+    """Separate project documentation from personal facts. Only the project records a review of the session."""
     operations = parsed.get("operations") if isinstance(parsed, dict) else None
-    if personal is None or not isinstance(operations, list):
-        if isinstance(operations, list):  # without a personal memory everything goes here, whatever its scope says
-            parsed = {**parsed, "operations": [{k: v for k, v in op.items() if not (k == "scope" and v in ("project", "personal"))}
-                                               if isinstance(op, dict) else op for op in operations]}
+    if (not isinstance(operations, list) or len(operations) > MAX_DREAM_OPERATIONS
+            or parsed.get("schema") != SCHEMA or set(parsed) != {"schema", "operations"}):
         return memory.dream(parsed, **options), None
-    project_ops, personal_ops = [], []  # (original index, operation)
+    project_ops, personal_ops = [], []
     for index, op in enumerate(operations):
         if not isinstance(op, dict):
             project_ops.append((index, op))
             continue
         mine = _is_personal(op)
-        if op.get("scope") not in (None, "personal", "project"):
-            raise MemoryError('scope is "personal" or "project"')
+        if op.get("scope") not in (None, "personal", "project") or (mine and op.get("scope") == "project"):
+            raise MemoryError('nothing committed: scope must agree with project or personal targets')
         op = {key: value for key, value in op.items() if key != "scope"}
         (personal_ops if mine else project_ops).append((index, op))
+    if not personal_ops:
+        return memory.dream({**parsed, "operations": [op for _, op in project_ops]}, **options), None
+    if personal is None:
+        raise MemoryError("nothing committed: personal memory is off in this session")
+    memory.load()
+    if project_pass:
+        checks = options.get("checks") or {}
+        project_checks = {n: checks[i] for n, (i, _) in enumerate(project_ops) if i in checks}
+        try:
+            memory.dream({"schema": SCHEMA, "operations": [op for _, op in project_ops]},
+                         **{**options, "allow_empty": True, "dry": True, "checks": project_checks})
+        except MemoryError as exc:
+            if options.get("check") or not str(exc).startswith("nothing committed"):
+                raise
     rejected = []
-    personal_pass = None
-    if personal_ops:
-        memory.load()
-        prepared, copies = [], {}
-        for index, op in personal_ops:
-            try:
-                op = {key: _strip_personal(value) if key in ("claim_id", "claim_ids", "claims", "links") else value
-                      for key, value in op.items()}
-                if isinstance(op.get("evidence"), list):
-                    local = [item for item in op["evidence"] if isinstance(item, dict)
-                             and isinstance(item.get("ref"), str) and not item["ref"].startswith(PERSONAL)]
-                    missing = [item["ref"] for item in local if item["ref"] not in memory._records_by_id]
-                    if missing:
-                        raise MemoryError(f"evidence reference {missing[0]!r} is missing or unknown")
-                    mapping = personal.import_records([memory._records_by_id[item["ref"]] for item in local],
-                                                      str(memory.store))
-                    copies.update(mapping)
-                    op["evidence"] = [{**item, "ref": mapping.get(item.get("ref"), _strip_personal(item.get("ref")))}
-                                      if isinstance(item, dict) else item for item in op["evidence"]]
-                prepared.append((index, op))
-            except MemoryError as exc:
-                rejected.append({"index": index, "reason": f"personal: {str(exc)[:290]}"})
-        if prepared:
-            try:
-                # A record cited for one thing and skipped for another: its copy there goes when the original does.
-                skips = [{**op, "ref": copies[op["ref"]]} for _, op in project_ops if isinstance(op, dict)
-                         and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
-                skips = skips[:MAX_DREAM_OPERATIONS - len(prepared)]
-                insisted = options.get("insisted", ())
-                checks = options.get("checks") or {}
-                personal_pass = personal.dream({"schema": 1, "operations": [*(op for _, op in prepared), *skips]}, partial=True,
-                                               insisted=insisted if insisted is True else [copies[r] for r in insisted if r in copies],
-                                               checks={n: checks[i] for n, (i, _) in enumerate(prepared) if i in checks},
-                                               viewed_images=options.get("viewed_images"))
-                rejected += [{"index": prepared[r["index"]][0], "reason": f"personal: {r['reason']}"}
-                             for r in personal_pass.get("rejected", []) if r["index"] < len(prepared)]
-            except MemoryError as exc:
-                rejected += [{"index": index, "reason": f"personal: {str(exc)[:290]}"} for index, _ in prepared]
-    if personal_ops and personal_pass is None and not project_ops:
+    personal_pass = _personal_pass(memory, personal, personal_ops, project_ops, rejected, options)
+    if rejected and (options.get("check") or not options.get("partial")):
+        raise MemoryError("nothing committed: " + rejected[0]["reason"])
+    if personal_pass is None and not project_ops:
         raise MemoryError(f"nothing committed: all {len(personal_ops)} personal operation(s) were rejected. "
                           + "; ".join(f"op {r['index']}: {r['reason']}" for r in rejected)[:1500])
     layered = {"personal": personal_pass}
-    if options.get("checks"):
-        options["checks"] = {n: options["checks"][i] for n, (i, _) in enumerate(project_ops) if i in options["checks"]}
     if not project_pass:  # a daytime personal note: the project's session is still open
         return None, {**layered, "rejected": rejected}
+    if options.get("dry"):
+        return None, {**layered, "rejected": rejected}
+    options["checks"] = project_checks
     try:
         committed = memory.dream({"schema": 1, "operations": [op for _, op in project_ops]},
                                  **{**options, "allow_empty": True})

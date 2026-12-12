@@ -230,7 +230,8 @@ class Skipping(StoreCase):
         S._dream_layered(self.memory, personal, {"schema": 1, "operations": [
             {"op": "add", "scope": "personal", "text": "Prefers short emails.", "status": "verified", "salience": 3,
              "evidence": [{"ref": "t000001", "quote": "I like short emails"}]}, SKIP]}, partial=True)
-        self.assertIn("lisinopril", self.on_disk("personal"))
+        self.assertNotIn("lisinopril", self.on_disk("personal"))
+        self.assertIn("I like short emails", self.on_disk("personal"))
         self.at("2026-02-05T09:00:00Z")
         self.dream(memory=personal)
         self.assertNotIn("lisinopril", self.on_disk("personal"))

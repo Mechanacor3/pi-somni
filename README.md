@@ -4,8 +4,8 @@
 
 **Somni** gives the [Pi coding agent](https://pi.dev) a memory that gets better the more you work with it.
 It remembers what you told it, what worked and what went wrong, and your project's conventions.
-With action words on, it can also turn chores you repeat into one-step tools. Every memory cites the
-session it came from, and you can read all of it as markdown.
+With action words on, it can also turn chores you repeat into one-step tools. Every claim cites its evidence.
+You can also keep a personal journal and read it alongside the work you did across projects.
 
 **New here? Start with [Using Somni day to day](docs/everyday-use.md)**: setup, the daily loop,
 correcting a memory, and privacy.
@@ -31,6 +31,17 @@ fail on them; daydreams, for example, fail on Pi 1.0.0.
    resulting notes are in `.pi/somni/somni-v1/vault/`.
 3. Start a fresh Pi session in the same directory and ask which port the smoke test uses.
 
+## One person, many projects
+
+| What you want to keep | Where it belongs | How to use it |
+|---|---|---|
+| “This project releases on Fridays.” | Project claims and wiki in `.pi/somni` | Run `/somni-wiki release process`. Look up the page and follow its claims back to sources. |
+| “I prefer a short summary first.” | [Personal facts](docs/everyday-use.md#your-personal-memory-across-projects) in `~/.somni` | Ask Pi to remember it across projects. Use `scope: personal` to recall just your facts. |
+| “What did I work on yesterday?” | [Named project journals](docs/journal.md#one-personal-journal-across-projects) | Run `/somni-timeline yesterday`. Each project keeps its own citations. |
+| “What did I think about it?” | Your personal journal in `~/.somni` | Use `/somni-reflect` to write privately. Somni keeps these words out of automatic recall. |
+
+These work together in interactive Pi. Only list projects you want to read together in your own `journal.projects` setting.
+
 ## How it works
 
 Somni records each session and consolidates it offline ("dreaming") into layers:
@@ -54,7 +65,10 @@ with what is most relevant. The design follows Anthropic's essay
 |---|---|
 | `/somni-dream [focus]` | Consolidate recent sessions into claims |
 | `/somni-wiki [goal]` | Gather claims into linked wiki pages |
-| `/somni-journal [day]` | Write the day's journal: notes about one day from its whole transcript |
+| `/somni-journal [day]` | Write a cited journal entry from this project's day |
+| `/somni-timeline [day]` | View project journals alongside your reflections locally |
+| `/somni-reflect [day]` | Append a personal reflection in a local editor |
+| `somni journal --days 7` | Read a week in the terminal. Filter with `--project` or `--find`. |
 | `/somni-share <topic>` | Draft a skill for other people from what memory learned about a topic, with its evidence |
 | `/somni-redream` | After you change your [privacy](docs/privacy.md) settings: look again at what dreams left out |
 | `/somni-doctor [all]` | Check settings, the store and features offline, without a model call |
@@ -62,7 +76,7 @@ with what is most relevant. The design follows Anthropic's essay
 
 | Tool | Purpose |
 |---|---|
-| `somni_recall` | Wiki pages, then claims, most relevant to a query |
+| `somni_recall` | Find project pages and claims, personal facts, or both. Look up `page:slug`, `n000123` or `p:n000123` directly |
 | `somni_search` | Ranked word search over the transcript (to find evidence IDs); double quotes keep an exact phrase |
 | `somni_image` | Load image evidence by transcript ID and SHA-256 |
 | `somni_note` | Add a cited claim while working |

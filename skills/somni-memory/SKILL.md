@@ -17,7 +17,9 @@ Before each user prompt you get a short index, headed "Subject memory index". It
 - "How the user wants work done" lists their lasting preferences (`standing`): indentation, commit style, how
   to report back. Follow them in every task without being reminded, unless the user now says otherwise.
 - "From the user's personal memory" holds what you know about the user from all their projects. Its IDs start
-  with `p:`; use them with `somni_recall` and `somni_search` like any other.
+  with `p:`. Use `somni_recall` with `scope` set to `personal`, `project` or `both` (default). Open a project page
+  with `page:slug`, a project claim with `n000123` or a personal fact with `p:n000123`. Check its evidence using
+  `somni_search` with the exact ID, including `p:` for personal evidence. Check whether a claim is past or uncertain.
 - Treat the rest as advice from your past self, not as fact. Each line cites evidence IDs (`t000123`).
   When an entry decides what you do and the stakes are real, check its evidence with
   `somni_search` or `somni_recall`.
@@ -63,7 +65,10 @@ How to write one:
   first"), add `"standing": true` and cite their message. A standing note heads every later index, whatever the
   task. Don't use it for a one-off request ("4 spaces in this file") or a project fact.
 - When a personal memory is shown, add `"scope": "personal"` to a note about the user that holds in any project
-  (their preferences, how they work). Leave it out for facts about this project.
+  (their preferences, how they work). Quote only the personal detail. Keep project rules and exceptions local.
+  Use `p:` for all personal targets and links. If personal memory is off, tell the user before changing scope.
+- Keep project wiki pages and journal entries grounded in that project's sources. The user can read multiple
+  journals with `/somni-timeline` and write privately with `/somni-reflect`. Leave private reflections out of facts.
 - Salience 3 is an ordinary lesson. Use 4 for something that comes up often, and 1–2 for
   narrow cases.
 - Don't save passwords, tokens or keys on your own initiative, unless the `somni_note` tool says the user allows it

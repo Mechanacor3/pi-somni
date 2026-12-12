@@ -37,7 +37,7 @@
 import { Type, type ImageContent, type TextContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { execFile, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -246,8 +246,8 @@ const STANDING_GUIDE = "Standing preferences: when the user says how they want w
 const SCOPE_GUIDE = "Two memories: this project's, and the user's personal memory, shared by all their projects " +
 	"(its claims and records have IDs starting p:). Add \"scope\": \"personal\" to an add for a lesson about the user " +
 	"that holds in any project: their preferences, how they like to work and be told things, facts about them. Lessons " +
-	"about this project, its code, tools and people stay here (leave scope out). Cite this project's records as usual; " +
-	"Somni copies them into the personal memory. To correct, update, merge or retract a personal claim, use its p: ID. ";
+	"about this project, its code, tools and people stay here (leave scope out). Cite this project's records as usual. " +
+	"Quote just the personal detail. Somni copies those words into the personal memory. Use p: IDs for all personal claim targets and links. Never merge across scopes. ";
 
 /** Keeps Somni's own machinery out of daytime memory. Kept in step with SELF_GUIDE in somni/dream.py. */
 const SELF_GUIDE = "Somni's own machinery is not the user's work. Don't write claims about how dreams, action words or " +
@@ -387,7 +387,7 @@ export function journalPrompt(day: JournalDay, privacy = "") {
 	const partial = day.date === day.today ? " The day isn't over: write up what happened so far." : "";
 	const previous = day.entry ? `\n\nThis day already has an entry (version ${day.entry.version}). Write it again whole, ` +
 		`keeping what still holds:\n${day.entry.body}` : "";
-	return `Journal pass for ${weekday}, ${day.date}. Below is everything recorded that day (local times).${clipped}${partial} ` +
+	return `Journal pass for ${weekday}, ${day.date}. Use only this project’s sources. Below is everything recorded that day (local times).${clipped}${partial} ` +
 		"Write the day's journal entry: plain markdown notes about the day, not a playbook. Say what was worked on and " +
 		"why, what was decided, what happened (what failed too), what was learned, and what was left open. Keep the " +
 		"exact items the day turned on (names, numbers, links, commands) where the records show them. End each note " +
@@ -1279,22 +1279,28 @@ ${candidateGuide(candidates)}`;
 	pi.registerTool({
 		name: "somni_recall",
 		label: "Somni recall",
-		description: "Recall the wiki pages and memory claims most relevant to a query (pages cite claims; claims cite transcript evidence).",
-		parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Integer({ description: `1-${MAX_RECALL_LIMIT}` })) }),
-		async execute(_id: string, params: { query: string; limit?: number }) {
+		description: "Recall project documentation and personal facts. Use scope project for this workspace, personal for facts about the user, " +
+			"or both (default). Look up a page by page:slug or a claim by n000123 or p:n000123.",
+		parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Integer({ description: `1-${MAX_RECALL_LIMIT}` })),
+			scope: Type.Optional(Type.Union([Type.Literal("both"), Type.Literal("personal"), Type.Literal("project")])) }),
+		async execute(_id: string, params: { query: string; limit?: number; scope?: string }) {
 			const limit = clampLimit(params.limit, 5, MAX_RECALL_LIMIT);
-			const hits = await readEvidence<any[]>("recall", { query: params.query.slice(0, 2000), limit: limit.value });
+			const local = state.dream?.kind === "wiki" || state.dream?.kind === "journal";
+			const hits = await readEvidence<any[]>("recall", { query: params.query.slice(0, 2000), limit: limit.value,
+				scope: local ? "project" : params.scope });
 			const lines = hits.slice(0, limit.value).map((h) => {
 				if (h.kind === "rule") return `Rule ${h.id} (${h.support} supporting transitions): ${h.text}\n${JSON.stringify({ when: h.when, then: h.then })}`;
-				if (h.slug) return `# ${h.title} (page ${h.slug})\n${h.body}`;
+				if (h.slug) return `# ${h.title} (page ${h.slug})\n${h.body}` +
+					(h.claims?.length ? `\nClaims: ${h.claims.join(", ")}` : "");
+				const refs = h.evidence.map((e: { ref: string }) => e.ref).join(", ");
 				const lineage = h.merged_from ? `; merged from ${h.merged_from.join(", ")}` : "";
 				if (h.state === "past") {
 					const until = h.until?.slice(0, 10) ?? h.until_ref;
-					return `${h.id} [PAST: true until ${until}; now ${h.superseded_by}; ${h.status}]${contextLabel(h)} ${h.text}`;
+					return `${h.id} [PAST: true until ${until}; now ${h.superseded_by}; ${h.status}]${contextLabel(h)} ${h.text} [${refs}]`;
 				}
 				const when = timeClause(h.strength, h.history);
 				const outcomes = h.outcome_evidence?.length ? `; outcome-backed (${h.outcome_evidence.join(", ")})` : "";
-				return `${h.id} [${h.personal ? "personal, " : ""}${h.status}${h.standing ? ", standing" : ""}; ${h.evidence.length} cited${outcomes}${lineage}${when ? `; ${when}` : ""}]${contextLabel(h)} ${h.text}`;
+				return `${h.id} [${h.personal ? "personal, " : ""}${h.status}${h.standing ? ", standing" : ""}; ${h.evidence.length} cited${outcomes}${lineage}${when ? `; ${when}` : ""}]${contextLabel(h)} ${h.text} [${refs}]`;
 			});
 			return { content: asText(limit.note + (lines.join("\n\n") || "no matching memory") + (state.dream ? "" : RECALL_HINT)), details: hits };
 		},
@@ -1307,12 +1313,14 @@ ${candidateGuide(candidates)}`;
 			"for an exact phrase only. The transcript keeps what this " +
 			"session, earlier sessions and sub-agents saw, so search it when something you need has moved or is gone (a " +
 			"rotated log, a moved page) or was only seen by a sub-agent. Also finds evidence IDs and image digests; a " +
-			"record ID such as t000123 returns that record.",
+			"record ID such as t000123 returns that record. Use p:t000123 for personal evidence.",
 		parameters: Type.Object({ query: Type.String(), limit: Type.Optional(Type.Integer({ description: `1-${MAX_SEARCH_LIMIT}` })) }),
 		async execute(_id: string, params: { query: string; limit?: number }) {
 			const limit = clampLimit(params.limit, 10, MAX_SEARCH_LIMIT);
+			if ((state.dream?.kind === "wiki" || state.dream?.kind === "journal") && params.query.trim().startsWith("p:"))
+				throw new Error("Project documentation can only use this project's records.");
 			const out = await readEvidence<TranscriptRecord[]>("search", { query: params.query.slice(0, 256), limit: limit.value });
-			const chars = /^t\d{6}$/.test(params.query.trim()) ? DREAM_RECORD_BYTES : 600;
+			const chars = /^(?:p:)?t\d{6}$/.test(params.query.trim()) ? DREAM_RECORD_BYTES : 600;
 			const dated = (r: TranscriptRecord) => describeRecord(r, chars) + (r.at ? ` (recorded ${r.at.slice(0, 10)})` : "");
 			return { content: asText(limit.note + (out.map(dated).join("\n") || "no matches")), details: out };
 		},
@@ -1340,8 +1348,7 @@ ${candidateGuide(candidates)}`;
 			"For longer claims, an optional one-line gist of up to 160 UTF-8 bytes appears in the memory index. " +
 			"Set standing: true when the user tells you how they want work done from now on (\"I like 2-space indents\"): " +
 			"it then heads every later session's index. Cite the user's message as evidence; not for one-off requests. " +
-			"Set scope: \"personal\" for something about the user that holds in every project (when the index shows a " +
-			"personal memory); leave it out for this project's facts.",
+			"Set scope: \"personal\" for something about the user that holds in every project (when personal memory is enabled). Quote just the personal detail. Leave scope out for this project's facts.",
 		parameters: Type.Object({
 			text: Type.String(),
 			gist: Type.Optional(Type.String({ maxLength: 160 })),
@@ -1355,14 +1362,17 @@ ${candidateGuide(candidates)}`;
 		async execute(_id: string, { sensitive, ...params }: any, signal: AbortSignal | undefined, _update: unknown, ctx: any) {
 			if (!state.writable && !state.peer) requireWriteAccess();
 			delete params.insisted; // only the answer below can say so
-			const secrets = await getBackend().request<string[]>("secrets_in", { texts: [params.text, params.gist] });
+			if (params.scope === "personal" && !state.personal) throw new Error("Personal memory is off in this session.");
+			const quotes = params.scope === "personal" ? params.evidence.map((e: { quote?: string }) => e.quote).filter(Boolean) : [];
+			const secrets = await getBackend().request<string[]>("secrets_in", { texts: [params.text, params.gist, ...quotes] });
 			// Like git add on an ignored file: say why it would be left out, and let the user insist. Their yes comes from
 			// Pi's own dialog, so nothing the model read or wrote can give it.
 			if (sensitive || secrets.length) {
 				const about = [...(sensitive ? [SENSITIVE[sensitive]] : []), ...(secrets.length ? [`a secret (${secrets.join(", ")})`] : [])].join(" and ");
 				if (!ctx?.hasUI) throw new Error(`Not saved: this is about ${about}, so the user has to confirm it themselves, in interactive Pi.`);
 				const yes = await ctx.ui.confirm(`Whoa, this is ${sensitive === "never" ? "" : "about "}${about}. Remember it anyway?`,
-					`${params.text}${params.gist ? `\nIndex gist: ${params.gist}` : ""}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
+					`${params.scope === "personal" ? "Personal memory (all projects)" : "This project only"}\n` +
+					`${params.text}${params.gist ? `\nIndex gist: ${params.gist}` : ""}${quotes.length ? `\nEvidence: ${quotes.join("\n")}` : ""}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
 					"your model provider whenever it is relevant.", { timeout: 300_000, signal });
 				if (!yes) return { content: asText("Not saved: the user didn't confirm it. Don't save it in another form."), details: { id: null } };
 				params.insisted = true;
@@ -1394,6 +1404,7 @@ ${candidateGuide(candidates)}`;
 			try {
 				const pass = {
 					proposal_json: params.proposal_json,
+					...(run.kind === "wiki" ? { wiki_only: true } : {}),
 					// While attempts remain, a pass with a rejected operation commits nothing and comes back with every
 					// reason, so the dream can fix it. The last attempt commits what is valid.
 					...(run.submissions < DREAM_MAX_SUBMISSIONS ? { check: true } : {}),
@@ -1799,6 +1810,33 @@ ${candidateGuide(candidates)}`;
 		},
 	});
 
+	// These are local UI commands. Neither the private view nor the text entered goes through a model tool.
+	for (const writing of [false, true]) {
+		pi.registerCommand(writing ? "somni-reflect" : "somni-timeline", {
+			description: writing ? "Append a private journal reflection [day]" : "Read your journals together [day]",
+			handler: async (args, ctx) => {
+				if (!ctx.hasUI || DAYDREAM_CHILD) return notify(ctx, "Use somni journal in a terminal for a private journal.");
+				const day = args?.trim() || "today";
+				if (!/^(today|yesterday|\d{4}-\d{2}-\d{2})$/.test(day))
+					return notify(ctx, "Give today, yesterday or YYYY-MM-DD.");
+				if (writing && !state.personal) return notify(ctx, "Personal memory is off in this session.");
+				const note = writing ? await ctx.ui.editor(`Personal reflection for ${day} (stored locally as plain text)`, "") : undefined;
+				if (writing && !note?.trim()) return;
+				const output = await new Promise<string>((done) => {
+					const child = execFile(PYTHON, ["-I", "-B", resolve(HERE, "../bin/somni"), "journal", day,
+						...(writing ? ["--note", "-"] : [])], {
+						cwd: ctx.cwd, timeout: 120_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8",
+						env: { ...process.env, SOMNI_PERSONAL: personalPath(ctx) ?? "none" },
+					}, (error, stdout, stderr) => done([stdout, stderr || error?.message].filter(Boolean).join("\n").trim()));
+					child.stdin?.on("error", () => {}); // a rejected date can close stdin before the write
+					child.stdin?.end(note);
+				});
+				if (writing) notify(ctx, output);
+				else await ctx.ui.editor(`Journal for ${day} (view only, edits are discarded)`, output);
+			},
+		});
+	}
+
 	pi.registerCommand("somni-journal", {
 		description: "Write the daily journal from a day's whole transcript: `/somni-journal [YYYY-MM-DD|yesterday]` (default today)",
 		handler: (args, ctx) => submitCommand(ctx, async () => {
@@ -1818,14 +1856,14 @@ ${candidateGuide(candidates)}`;
 	async function maybeJournal(ctx: ExtensionContext) {
 		if (DAYDREAM_CHILD || JOURNAL_MODE === "off" || (JOURNAL_MODE === "auto" && ctx.mode !== "tui")) return;
 		if (journalJob.child || !RECORD || !state.writable || !state.backend) return;
-		let days: { date: string; journal: boolean }[];
+		let days: { date: string; journal: boolean; stale: boolean }[];
 		try {
 			days = await getBackend().request("journal_days", { limit: JOURNAL_CATCH_UP_DAYS });
 		} catch {
 			return;
 		}
 		journalJob.checked = new Date().toDateString();
-		const due = days.filter((d) => !d.journal && !journalJob.tried.has(d.date)).map((d) => d.date).sort()[0];
+		const due = days.filter((d) => (!d.journal || d.stale) && !journalJob.tried.has(d.date)).map((d) => d.date).sort()[0];
 		if (!due) return;
 		journalJob.tried.add(due);
 		const model = process.env.SOMNI_DAYDREAM_MODEL || (ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined);
@@ -1848,8 +1886,8 @@ ${candidateGuide(candidates)}`;
 			if (journalJob.child === child) journalJob.child = undefined;
 			let written = false;
 			try {
-				const after = await getBackend().request<{ date: string; journal: boolean }[]>("journal_days", { limit: JOURNAL_CATCH_UP_DAYS });
-				written = after.some((d) => d.date === due && d.journal);
+				const after = await getBackend().request<{ date: string; journal: boolean; stale: boolean }[]>("journal_days", { limit: JOURNAL_CATCH_UP_DAYS });
+				written = after.some((d) => d.date === due && d.journal && !d.stale);
 			} catch {
 				// Reported below as not written.
 			}
@@ -1874,7 +1912,7 @@ ${candidateGuide(candidates)}`;
 				return;
 			}
 			const goal = args?.trim() || "what will help in future sessions with this user and their work";
-			return `Wiki pass. Goal: ${goal}. ${info.guide} Gather the claims below into pages and call somni_dream once with ` +
+			return `Wiki pass. Goal: ${goal}. ${info.guide} Use only this project’s sources. Gather the claims below into pages and call somni_dream once with ` +
 					`page operations: {"op":"page","slug":"lowercase-hyphenated or folder/page","title":...,"body":markdown citing [nXXXXXX] and ` +
 					`linking [[slug]],"claims":[...]}. Extend an existing page by reusing its slug. ${(await privacyPolicy({ skips: false })).guide}\n\n## Existing pages\n${info.pages}\n\n## Claims not yet on a page\n${info.claims}`;
 		}, "wiki"),
@@ -2094,7 +2132,9 @@ ${candidateGuide(candidates)}`;
 	pi.on("tool_result", async (event) => {
 		const run = state.dream;
 		if (!run || event.parentToolCallId || !DREAM_TOOLS.has(event.toolName)) return;
-		if (DREAM_CACHE_SECONDS && !event.isError && !SUBMIT_TOOLS.has(event.toolName)) {
+		// The retry cache lives in the project. Personal facts and their evidence belong only in the shared store.
+		const personalRead = Array.isArray(event.details) && event.details.some((hit) => hit?.personal || hit?.id?.startsWith("p:"));
+		if (DREAM_CACHE_SECONDS && !event.isError && !personalRead && !SUBMIT_TOOLS.has(event.toolName)) {
 			const text = (event.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
 			const shown = event.toolName === "somni_image" ? [event.details as { ref: string; sha256: string }] : [];
 			try {

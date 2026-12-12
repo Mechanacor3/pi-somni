@@ -13,6 +13,8 @@
                                                 bring what a fork learned (a snapshot or a store) into this store
     somni embed [--personal | --store DIR] [--cwd DIR] [--no-prune]
                                                 build the search embeddings cache now; drop vectors nothing uses
+    somni journal [DAY] [--days N] [--find TEXT] [--project NAME] [--json] [--note TEXT|-]
+                                                read named project journals or append a personal reflection
     somni trace ID [ID ...] [--affected] [--width cited|likely|possible] [--json] [--personal | --store DIR] [--cwd DIR]
                                                 what a memory rests on, or (--affected) everything built on a record
     somni amnesia [WORDS | ID ...] [--since DAY] [--until DAY] [--cwd DIR]
@@ -283,6 +285,9 @@ def main(argv):
         return snapshot_command(rest, command == "restore")
     if command == "merge":
         return merge_command(rest)
+    if command == "journal":
+        from somni import timeline
+        return timeline.main(rest)
     if command == "trace":
         return trace_command(rest)
     if command == "embed":

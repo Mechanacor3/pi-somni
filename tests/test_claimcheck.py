@@ -118,6 +118,9 @@ class ClaimCheck(unittest.TestCase):
         skip = {"op": "skip", "ref": "t000002", "kind": "health"}
         self.request("dream", {**TEA, "scope": "personal"}, skip, MOVED, personal=personal, claim_check=reply((1, "partial"), (2, "full")))
         self.assertEqual(personal.load().claims["n000001"]["check"]["verdict"], "partial")
+        doubt, = S._handle_request(self.memory, "unchecked_claims", {}, writable=True, personal=personal)
+        self.assertEqual(doubt["id"], "p:n000001")
+        self.assertTrue(doubt["refs"][0].startswith("p:t"))
         self.assertEqual(self.claims(), {MOVED["text"]: ("verified", {"verdict": "full"})})
 
     def test_a_long_record_is_shown_around_its_quote(self):

@@ -191,9 +191,33 @@ The index shows both: after its header, a section "From the user's personal memo
 to a third of the space. Personal IDs start with `p:` (`p:n000004`, `p:t000012`); `somni_recall` and `somni_search`
 find them too.
 
-A personal note still quotes what was said. Somni copies the project records it cites into the personal memory, each
-naming the store and record it came from, so the quotes check out there. The rest of the project's transcript stays
-in the project.
+### Finding and checking a fact
+
+Ask “What do you know about my formatting preferences across projects?” or “What does this project's guide say?”
+The agent can use `somni_recall` with `scope` set to `personal`, `project` or `both` (default). Combined searches
+alternate project and personal matches while both have results. With room for only one, the project goes first.
+If one project has a special convention, keep that exception in the project and the general preference personal.
+
+| Query | What it retrieves |
+|---|---|
+| `page:ops/release` | The current project page and its claim IDs. Stale pages stay hidden until refreshed. |
+| `n000004` | A project claim by default, even if personal memory has the same number |
+| `p:n000004` | The personal claim, including its status and any history |
+| `p:t000012` in `somni_search` | The personal evidence cited by a claim |
+
+If a fact changes, ask for an update to the personal ID. An update keeps the old version as history. A correction
+is for a mistake. A project catching up on older sessions cannot use older evidence alone to replace a newer fact.
+Personal targets and links all need the `p:` prefix. An explicitly personal write fails if personal memory is off.
+
+For new personal evidence Somni copies the cited words with the source type, time, and a local reference to the
+original store, record and hash for erasure. A citation without a quote gets a placeholder. Images stay in the
+project. Ask for a short, exact quote, since anything in the quote travels with it. The original conversation
+still lives in the project. Older personal stores may already contain whole messages. Upgrading leaves them intact.
+
+Use [a private reflection](journal.md#one-personal-journal-across-projects) when you want to write something for
+yourself. A personal fact can be shown to the model in another project. Somni doesn't use reflections as evidence.
+
+### Choosing the personal store
 
 ```yaml
 # ~/.config/somni/somni.conf

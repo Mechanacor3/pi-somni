@@ -957,6 +957,13 @@ class SomniPiEndToEnd(unittest.TestCase):
             sent = json.dumps(self.upstream.requests[-1]["messages"])
             self.assertIn("From the user's personal memory", sent)
             self.assertIn("p:n000001 [standing; evidence=p:t000001] Indent code with 2 spaces.", sent)
+            with patch.dict(PLANS, {"Check personal": [[("somni_recall", {"query": "p:n000001", "scope": "personal"})],
+                                                       [("somni_search", {"query": "p:t000001"})]]}):
+                there.prompt("Check personal memory.")
+            evidence = {e["toolName"]: e["result"] for e in there.tool_ends()}
+            self.assertIn("[p:t000001]", text_of(evidence["somni_recall"]["content"]))
+            self.assertIn("I like 2-space indents", text_of(evidence["somni_search"]["content"]))
+            self.assertNotIn("From now on", str(evidence["somni_search"]))
         finally:
             there.close()
 
@@ -971,6 +978,19 @@ class SomniPiEndToEnd(unittest.TestCase):
         recall = next(e for e in self.pi.tool_ends() if e["toolName"] == "somni_recall")
         self.assertFalse(recall.get("isError"), recall)
         self.assertIn("$50 floor", json.dumps(recall["result"]))
+
+    def test_local_reflection_and_timeline_do_not_send_a_model_request(self):
+        home = self.work / "personal"
+        self.pi.close()
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PERSONAL": str(home)})
+        self.pi.send({"type": "prompt", "message": "/somni-reflect"})
+        self.assertIn("Personal reflection", self.answer("editor", value="A quiet afternoon."))
+        self.pi.read(lambda r: r.get("method") == "notify" and "Saved personal reflection" in str(r), timeout=15)
+        self.pi.send({"type": "prompt", "message": "/somni-timeline"})
+        self.assertIn("A quiet afternoon.", self.answer("editor", value="ignored change"))
+        self.assertEqual(self.upstream.requests, [])
+        self.assertFalse(SomniMemory(self.work / ".pi" / "somni", "pi").load().transcript)
+        self.assertFalse(SomniMemory(home, "personal").load().claims)
 
     def test_the_journal_writes_a_days_notes_and_refuses_a_record_from_another_day(self):
         self.pi.close()
@@ -1032,6 +1052,17 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual(list(memory.journal), ["2026-01-05"], "the next session did not write yesterday's journal")
         self.assertTrue((store / "somni-v1" / "vault" / "journal" / "2026" / "01" / "05.md").is_file())
         self.assertEqual(memory.dreams, [])  # a journal is not a dream pass
+        self.pi.close()
+        with patch.dict(os.environ, day1):
+            memory.set_phase("open")
+            memory.record("ordinary_observation", "USER: A late change.")
+            memory.set_phase("closed")
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={**day1, "SOMNI_NOW": "2026-01-06T09:00:00Z"})
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and memory.load().journal["2026-01-05"]["version"] < 2:
+            time.sleep(0.5)
+        self.assertEqual(memory.load().journal["2026-01-05"]["version"], 2)
+        self.assertEqual(memory.journal["2026-01-05"]["through"], len(memory.transcript))
 
     def test_a_changed_fact_is_dated_in_the_dream_and_recalled_as_past(self):
         self.pi.close()
