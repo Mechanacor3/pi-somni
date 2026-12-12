@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.12.0 (not released yet)
+## 0.12.0 (2026-12-12)
 
 The privacy release: Somni still grows by itself, and you decide what it may not keep.
 
