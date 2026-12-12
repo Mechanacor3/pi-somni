@@ -73,6 +73,17 @@ class SomniStoreTest(unittest.TestCase):
         with self.assertRaisesRegex(layered.SomniError, "broken transcript chain"):
             session.load()
 
+    def test_same_size_rewrite_in_one_filesystem_tick_invalidates_the_snapshot(self):
+        self.open_with_evidence("Original evidence.")
+        self.memory.record("agent_output", "Next record.")
+        session = layered.SomniMemory(self.workspace, "subject-a", scheduled_verification=True).load()
+        log = self.memory.store / "transcript.jsonl"
+        previous, lstat = log.lstat(), pathlib.Path.lstat
+        log.write_text(log.read_text().replace("Original evidence.", "Tampered evidence."))
+        with mock.patch.object(pathlib.Path, "lstat", lambda path: previous if path == log else lstat(path)):
+            with self.assertRaisesRegex(layered.SomniError, "broken transcript chain"):
+                session.load()
+
     def test_scheduled_verification_recovers_from_interrupted_write(self):
         first = self.open_with_evidence()
         session = layered.SomniMemory(self.workspace, "subject-a", scheduled_verification=True).load()

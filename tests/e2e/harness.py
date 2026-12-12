@@ -118,7 +118,7 @@ def plan_script(plans):
 
 class PiSession:
     def __init__(self, extension, workspace, port, env=None, *, mode="rpc", prompt=None, package=None, extra_args=(),
-                 sessions=None, fixture_first=False):
+                 sessions=None, fixture_first=False, shared_root=None):
         # The claim check is one more model call per pass with verified claims; scripts that count calls leave it off.
         env = {"SOMNI_CHECK_CLAIMS": "0", **(env or {})}
         self.name = f"pi-plugin-e2e-{secrets.token_hex(4)}"
@@ -156,10 +156,14 @@ class PiSession:
                  "echo '{}' > /tmp/agent/auth.json && "
                  "echo '{\"compaction\":{\"enabled\":false}}' > /tmp/agent/settings.json && "
                  "export PI_CODING_AGENT_DIR=/tmp/agent && exec pi \"$@\"")
+        # Keep the same test paths inside Docker for settings shared by two Pi sessions.
+        root = shared_root or workspace
         args = ["docker", "run", "--rm", "-i", "--name", self.name, "--network", "host",
                 "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--tmpfs", "/tmp:rw,exec,size=64m",
-                "-e", "HOME=/tmp", "-v", f"{REPO}:/plugin:ro", "-v", f"{workspace}:/work", "-w", "/work"]
+                "-e", "HOME=/tmp", "-v", f"{REPO}:/plugin:ro", "-v", f"{root}:/work", "-w", str(pathlib.Path("/work") / workspace.relative_to(root))]
         for key, value in env.items():
+            if key in ("SOMNI_CONFIG", "SOMNI_PERSONAL") and pathlib.Path(value).is_relative_to(root):
+                value = pathlib.Path("/work") / pathlib.Path(value).relative_to(root)
             args += ["-e", f"{key}={value}"]
         self.proc = subprocess.Popen([*args, IMAGE, "sh", "-c", setup, "pi", *cli, "--extension", f"/plugin/{extension}",
                                       "--extension", "/plugin/tests/e2e/fixture.ts", *trailing], stdin=subprocess.PIPE,

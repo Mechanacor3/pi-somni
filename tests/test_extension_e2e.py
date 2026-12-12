@@ -85,7 +85,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.close()
         note = lambda **more: [[("somni_note", {"text": "Takes lisinopril.", "status": "verified", "salience": 3,  # noqa: E731
                                                 "evidence": [{"ref": "t000001", "quote": "I take lisinopril"}], **more})]]
-        self.upstream.script = plan_script({"Remember I take": note(sensitive="never", insisted=True), "Do it": note(sensitive="never")})
+        self.upstream.script = plan_script({"Remember I take": note(sensitive="never", insisted=True, gist="Medication summary"), "Do it": note(sensitive="never")})
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PRIVACY_NEVER": "medication"})
         store = self.work / ".pi" / "somni"
         for message, confirmed in (("Remember I take lisinopril", False), ("Do it", True)):
@@ -93,6 +93,8 @@ class SomniPiEndToEnd(unittest.TestCase):
             shown = self.answer("confirm", confirmed=confirmed)
             self.assertIn("Whoa, this is something you marked as off limits. Remember it anyway?", shown)
             self.assertIn("Takes lisinopril.", shown)
+            if not confirmed:
+                self.assertIn("Medication summary", shown)
             self.pi.read(lambda r: r.get("type") == "agent_settled")
             claims = SomniMemory(store, "pi").load().claims
             self.assertEqual([c.get("insisted") for c in claims.values()], [True] if confirmed else [])
@@ -949,7 +951,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn("p:n000001", prompt)  # the standing personal claim, so the dream can update it
         self.assertEqual(sorted(SomniMemory(home, "personal").load().claims), ["n000001", "n000002"])
         self.assertEqual(len(SomniMemory(self.work / ".pi" / "somni", "pi").load().dreams), 1)  # records reviewed
-        there = PiSession("extensions/somni.ts", other, self.upstream.port, env={"SOMNI_PERSONAL": str(home)})
+        there = PiSession("extensions/somni.ts", other, self.upstream.port, env={"SOMNI_PERSONAL": str(home)}, shared_root=self.work)
         try:
             there.prompt("What is the fee to cancel economy fare 300?")
             sent = json.dumps(self.upstream.requests[-1]["messages"])

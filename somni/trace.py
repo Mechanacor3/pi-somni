@@ -47,12 +47,13 @@ def _stream(record):
 class Graph:
     """The store's provenance edges: ``parents[node] = {parent: (width, why)}``, and ``children`` the other way."""
 
-    def __init__(self, memory):
+    def __init__(self, memory, width="possible"):
         self.memory = memory
         self.parents, self.children = {}, {}
         self._records()
-        self._claims()
-        self._borrowed()
+        self._claims(width)
+        if width != "cited":
+            self._borrowed()
         self._documents()
 
     def _edge(self, node, parent, width, why):
@@ -80,7 +81,7 @@ class Graph:
                     self._edge(rid, record["after"], "possible", "earlier in the session")
             turns.setdefault(stream, []).append(rid)
 
-    def _claims(self):
+    def _claims(self, width):
         for claim in self.memory.claims.values():
             cid = claim["id"]
             self.parents.setdefault(cid, {})
@@ -92,12 +93,14 @@ class Graph:
                 self._edge(cid, parent, "likely", "linked")
             if claim.get("replaces"):
                 self._edge(cid, claim["replaces"], "likely", "updated" if claim.get("change") == "changed" else "corrected")
-        reviewed, older, self.pass_of = 0, [], {}
+        self.pass_of = {cid: dream for dream in self.memory.dreams for cid in dream.get("added_ids", ())}
+        if width != "possible":
+            return  # linking each pass to all earlier claims can require millions of edges
+        reviewed = 0
         for dream in self.memory.dreams:
             added, count = dream.get("added_ids", ()), dream["transcript_count"]
             said = next((r["id"] for r in reversed(self.memory.transcript[:count]) if r.get("shown") or r.get("after")), None)
             for cid in added:
-                self.pass_of[cid] = dream
                 for record in self.memory.transcript[reviewed:count]:
                     self._edge(cid, record["id"], "possible", "reviewed in the same pass")
                 for seen in dream["shown"] if "shown" in dream else (c for c in self.memory.claims if c < added[0]):
@@ -199,7 +202,7 @@ def _describe(memory, node):
 def sources(memory, node, width="likely", graph=None):
     """Everything ``node`` rests on, nearest first. ``root`` marks a record with nothing behind it at this width: a
     prompt, a tool result, an outcome."""
-    graph = graph or Graph(memory)
+    graph = graph or Graph(memory, width)
     _check(graph, [node], width)
     found = graph.walk([node], graph.parents, width)
     limit = WIDTHS.index(width)
@@ -218,7 +221,7 @@ def affected(memory, ids, width="likely", graph=None):
     "all", "part" (it also cites something else, which may or may not be enough without this) or "none" (reached only by
     edges nobody cited)."""
     ids = list(dict.fromkeys(ids))
-    graph = graph or Graph(memory)
+    graph = graph or Graph(memory, width)
     _check(graph, ids, width)
     found = graph.walk(ids, graph.children, width)
     rows = []

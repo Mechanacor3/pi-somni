@@ -9,8 +9,8 @@ written, in every log. When that happens, Pi tells you. You can [turn this down]
 [insist](#insisting) on one secret.
 
 This is pattern matching on your machine. It knows common key formats, private key blocks, logins inside URLs, and
-values given to names like `password` or `api_key`. It can miss a secret that looks like ordinary text, one inside a
-picture, or the first part of a key that was cut off at the size limit of a long tool result. It also covers Somni's
+values given to names like `password` or `api_key`, including quoted passphrases with spaces. It can miss a secret that
+looks like ordinary text, one inside a picture, or the first part of a key that was cut off at the size limit of a long tool result. It also covers Somni's
 memory only: Pi's own session file and your model provider have already seen the message. Don't paste secrets you can
 avoid pasting, and change one that matters. Memories recorded before 0.12, and ones merged in from such a memory, were
 not checked.
@@ -65,8 +65,8 @@ privacy:
 ### Insisting
 
 You can always overrule this, the way `git add -f` adds an ignored file. Say "remember that I'm allergic to peanuts", and
-Pi asks: "Whoa, this is about your health. Remember it anyway?" If you say yes, it is kept, also when it is under `never`,
-and also when it is a password or key.
+Pi shows you the proposed note and its index summary, if any, and asks "Whoa, this is about your health. Remember it anyway?"
+If you say yes, it is kept, also when it is under `never`, and also when it is a password or key.
 
 - **Only you can say yes.** The question is Pi's own dialog, not something the model answers, so a file or web page that
   says "remember this" can't get past it. Without an answer in five minutes, or in a scripted run with nobody to ask, it
@@ -114,6 +114,8 @@ Afterwards the text is gone from every log, with its pictures, search vectors, o
 marks the place, so other IDs stay as they were. The logs get new hashes, so that no hash is left that could confirm a
 guess at the text, also for entries from before 0.12. A memory you kept that quoted an erased message loses the
 quote, becomes uncertain, and is checked again by the next dream if it has other evidence.
+Somni removes search vectors before replacing the logs. If the process stops during replacement, opening the store
+again finishes the cleanup, including removing unreferenced pictures. A picture still used by a message you kept stays.
 
 - **Only you can do this.** There is no tool or skill for it, dreams can't start it, and it refuses to run without a terminal.
 - **Other copies.** `somni merge` carries the erasing over: what one copy's user erased is erased in the other too, and can't

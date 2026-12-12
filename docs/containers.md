@@ -132,6 +132,13 @@ The other side can be a snapshot file or a store directory. What the merge does:
 What a user [erased](privacy.md#erasing-something-for-good) with `somni amnesia` goes in every mode. It is erased here if the
 other side erased it, and the other side's memories that rest on something erased here stay out. The report counts both.
 
+Two copies can assign the same number to different messages or memories in the same second. From 0.12.1, when
+Somni erases an entry written with a random salt, it keeps a one-way identifier derived from that salt alone.
+This lets a merge recognize the original across copies without keeping the salt or a hash of the erased text.
+For entries written before 0.12 and copies already erased or imported by 0.12.0, this identifier may be missing.
+Matching those older entries can still depend on timestamps. Preview merges with `--dry-run` and review
+`erased.ids` before merging older copies. These are local IDs. Use `somni trace` to inspect their sources.
+
 **Dream before you merge.** It's like git asking for a clean working tree first. When both sides have dreamed, the
 copied records count as reviewed: their lessons came along as claims. If this store has records no dream has
 reviewed yet, the next dream reviews those and every copied record, which takes more passes. The report says so.

@@ -1,5 +1,22 @@
 # Release notes
 
+## 0.12.1 (unreleased)
+
+- **Safer merges.** Two forks can write different messages or claims in the same second. Erasing one could
+  remove the other on merge. Somni now distinguishes them using the random value it gave each entry when it was
+  written. For [older copies](docs/containers.md), check the new list of affected IDs in `somni merge --dry-run`.
+  Explicit erasure also carries over in `conflict` mode. The default merge removes expired private details even
+  from short messages, while preserving quotes that kept claims need.
+- **Interrupted erasure.** `somni amnesia` removes search vectors before replacing the logs. Reopening the store
+  finishes deleting any pictures that no surviving message uses.
+- **Secret masking.** Somni now catches quoted passwords and passphrases containing spaces, including when
+  checking a share. This applies to new writes. It doesn't scrub existing logs.
+- **Confirmation.** Pi shows the proposed index summary along with the private note before you agree to save it.
+- **Claim checks.** A partial verdict stays partial even if the checker rewords the doubt. Claims stay uncertain
+  when the checker is unavailable or gives duplicate verdicts.
+- **Store checks.** Detect same-length edits to small live logs even when the filesystem records identical timestamps.
+- **Faster tracing.** Default traces, claim checks and erasure searches skip building links used only by `--width possible`.
+
 ## 0.12.0 (2026-12-12)
 
 The privacy release: Somni still grows by itself, and you decide what it may not keep.

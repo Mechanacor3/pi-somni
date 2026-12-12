@@ -53,6 +53,16 @@ class Masking(unittest.TestCase):
         self.assertEqual(mask("DB_PASSWORD=s3cr3t-Pa55\nDB_HOST=db1")[0], "DB_PASSWORD=[secret removed]\nDB_HOST=db1")
         self.assertIn('"port": 8080}', mask('{"client_secret": "q7w8e9r0t1", "port": 8080}')[0])
 
+    def test_quoted_passphrases_are_masked_as_one_value(self):
+        for text in ('{"password": "a long test phrase 1234!", "port": 80}', "passphrase='a long test phrase'",
+                     'the password is "a long test phrase"', r'password="a long \"test\" phrase"'):
+            with self.subTest(text):
+                masked, kinds = mask(text)
+                self.assertEqual(kinds, ["secret"])
+                self.assertNotIn(" phrase", masked)
+                self.assertEqual(mask(masked), (masked, []))
+        self.assertTrue(mask('{"password": "a long test phrase", "port": 80}')[0].endswith('", "port": 80}'))
+
     def test_ordinary_text_is_left_alone(self):
         for text in PLAIN:
             with self.subTest(text=text):

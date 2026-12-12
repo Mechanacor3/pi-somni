@@ -133,13 +133,7 @@ def question(store, personal, operations, rivals, sources, known=()):
     return {"numbers": numbers, "prompt": "\n\n".join(parts), "images": images}
 
 
-def _about(part, text):
-    """Whether a doubt is about something the claim says. A checker also asks for what a claim leaves open (a year, a unit)."""
-    words = re.findall(r"\w+", part.lower())
-    return not words or sum(word in re.findall(r"\w+", text.lower()) for word in words) * 2 >= len(words)
-
-
-def answers(reply, numbers, operations):
+def answers(reply, numbers):
     """{operation index: {"verdict", "reason"?}} from the checker's reply. What it left out or garbled is not_checked."""
     found = {}
     match = re.search(r"\{.*\}", reply or "", re.S)
@@ -149,10 +143,11 @@ def answers(reply, numbers, operations):
         listed = []
     for entry in listed if isinstance(listed, list) else []:
         number = entry.get("claim") if isinstance(entry, dict) else None
-        if type(number) is not int or number not in numbers or entry.get("verdict") not in VERDICTS[:3]:
+        if type(number) is not int or number not in numbers:
             continue
-        if entry["verdict"] == "partial" and not _about(str(entry.get("part") or ""), operations[numbers[number]]["text"]):
-            entry = {"verdict": "full"}
+        if numbers[number] in found or entry.get("verdict") not in VERDICTS[:3]:
+            found[numbers[number]] = {"verdict": "not_checked"}
+            continue
         reason = " ".join(str(entry.get("reason") or "").split())[:MAX_REASON]
         found[numbers[number]] = {"verdict": entry["verdict"], **({"reason": reason} if reason and entry["verdict"] != "full" else {})}
     return {index: found.get(index, {"verdict": "not_checked"}) for index in numbers.values()}

@@ -75,6 +75,17 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(self.ids(T.affected(self.m, [a])), set())
         self.assertEqual(self.ids(T.affected(self.m, [a], "possible")), {claim})
 
+    def test_default_traces_do_not_need_the_dense_history_of_possible_links(self):
+        a, b = self.say("USER: tea", "USER: coffee")
+        first, = self.dream(add("Tea.", a))
+        second, = self.dream(add("Coffee.", b))
+        full = T.Graph(self.m)
+        likely = T.Graph(self.m, "likely")
+        self.assertIn(first, full.parents[second])
+        self.assertNotIn(first, likely.parents[second])
+        self.assertEqual(T.sources(self.m, second, graph=likely), T.sources(self.m, second, graph=full))
+        self.assertEqual(T.affected(self.m, [a], graph=likely), T.affected(self.m, [a], graph=full))
+
     def test_sessions_side_by_side_keep_their_own_turns(self):
         left = self.m.record("ordinary_observation", "USER: left question")
         right = self.m.record("ordinary_observation", "USER: right question", context={"tags": ["session:r"]})

@@ -203,7 +203,8 @@ def trace_command(argv):
         if args.affected:
             results = {", ".join(args.ids): T.affected(memory, args.ids, args.width)}
         else:
-            results = {node: T.sources(memory, node, args.width) for node in args.ids}
+            graph = T.Graph(memory, args.width)
+            results = {node: T.sources(memory, node, args.width, graph) for node in args.ids}
     except (S.MemoryError, T.TraceError, OSError) as exc:
         print(f"somni: {exc}", file=sys.stderr)
         return 2

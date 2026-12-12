@@ -152,6 +152,9 @@ SECRETS = (
     ("token", re.compile(r"(?<![\w-])eyJ[\w-]{8,}\.eyJ[\w-]{8,}\.[\w-]{8,}"), 0),  # a JSON web token
     ("token", re.compile(r"(?i)\bauthorization\\?[\"']?\s*[:=]\s*\\?[\"']?(?:bearer|basic|token)\s+([\w.~+/=-]{8,})"), 1),
     ("password", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s/:@\"'<>]*:([^\s/@\"'<>]{3,})@"), 1),
+    # A quoted password has clear boundaries, even with spaces, punctuation or escaped quotes.
+    ("secret", re.compile(r"""(?i)(?<![A-Za-z])(?:passw(?:or)?d|passphrase|pwd)["']?"""
+                          r"""(?:\s*[:=]|\s+(?:is|was)(?:\s+now)?:?)\s*(["'])((?:\\.|(?!\1)[^\\\r\n])+)\1"""), 2),
     # name = value, "name": "value", NAME=value
     ("secret", re.compile(rf"(?i)(?<![A-Za-z]){_NAME}\\?[\"']?\s*(?:=|:)\s*\\?[\"']?({_value(8)})"), 1),
     # "my password is ..."
@@ -183,7 +186,7 @@ def mask(text, allowed=(), hint=False):
     kinds = []
     for kind, pattern, group in SECRETS:
         def swap(match):
-            if MASKED.search(match[group]) or any(match[group] in text for text in allowed):  # an earlier pattern was here
+            if MASKED.fullmatch(match[group]) or any(match[group] in text for text in allowed):  # an earlier pattern was here
                 return match[0]
             start, end = match.start(group) - match.start(), match.end(group) - match.start()
             kinds.append(kind)

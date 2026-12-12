@@ -694,16 +694,17 @@ export default function (pi: ExtensionAPI) {
 	/**
 	 * The claim check: a fresh model call that sees a pass's verified claims beside the records they cite, and nothing of
 	 * the dreamer's reasoning. Returns its reply, "" if it couldn't be had (the claims are then saved as not checked), or
-	 * undefined when there is nothing to check.
+	 * undefined when the user turned the check off.
 	 */
 	async function checkClaims(pass: object, ctx: any, signal?: AbortSignal) {
-		if (!CHECK_CLAIMS || !ctx?.model || typeof ctx.modelRegistry?.streamSimple !== "function") return undefined;
+		if (!CHECK_CLAIMS) return undefined;
 		const ask = await getBackend().request<{ n: number; system: string; prompt: string; images: { ref: string; sha256: string }[] }>("dream_check", pass);
-		if (!ask.n) return undefined;
+		if (!ask.n) return ""; // the backend can still have verdicts from a previous submission
 		const content: (TextContent | ImageContent)[] = asText(ask.prompt);
 		for (const { ref, sha256 } of ask.images) {
 			const image = await getBackend().request<ImageContent>("image", { ref, sha256 }).catch(() => undefined);
-			if (image) content.push(...asText(`Image for [${ref}]`), image);
+			if (!image) return ""; // the checker cannot judge the evidence without it
+			content.push(...asText(`Image for [${ref}]`), image);
 		}
 		const reply = await askFresh(ask.system, content, ctx, signal);
 		if (signal?.aborted) throw new Error("the dream was stopped while its claims were being checked; nothing was committed");
@@ -1361,7 +1362,7 @@ ${candidateGuide(candidates)}`;
 				const about = [...(sensitive ? [SENSITIVE[sensitive]] : []), ...(secrets.length ? [`a secret (${secrets.join(", ")})`] : [])].join(" and ");
 				if (!ctx?.hasUI) throw new Error(`Not saved: this is about ${about}, so the user has to confirm it themselves, in interactive Pi.`);
 				const yes = await ctx.ui.confirm(`Whoa, this is ${sensitive === "never" ? "" : "about "}${about}. Remember it anyway?`,
-					`${params.text}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
+					`${params.text}${params.gist ? `\nIndex gist: ${params.gist}` : ""}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
 					"your model provider whenever it is relevant.", { timeout: 300_000, signal });
 				if (!yes) return { content: asText("Not saved: the user didn't confirm it. Don't save it in another form."), details: { id: null } };
 				params.insisted = true;

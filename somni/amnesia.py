@@ -106,7 +106,7 @@ def find(memory, query="", *, since=None, until=None, copies=()):
     cites it. ``might``: related some other way, for the user to judge. ``copies`` are records known to hold it, such as
     the personal store's copies of erased ones."""
     S = _S()
-    texts, query, graph = _texts(memory), " ".join(query.split()), T.Graph(memory)
+    texts, query, graph = _texts(memory), " ".join(query.split()), T.Graph(memory, "likely")
     ids = _ids(query)
     says, partial = {ref: "a copy of it" for ref in copies if ref in texts}, {}
     if ids:
@@ -199,6 +199,7 @@ class _Rewrite:
         if unknown or self.pages - set(memory.pages) or self.days - set(memory.journal) or self.words - set(memory.action_words()):
             raise AmnesiaError("something to erase is not in this memory")
         self.moved = dict(moved or {})
+        self.origins = {r["imported"]["origin_id"] for r in memory.transcript if r.get("imported", {}).get("origin_id")}
         self.hashes = {}  # this store's record hashes, old to new
         self.state = {**memory.state, "phase": "closed"}
         self.transcript = self._transcript()
@@ -230,13 +231,13 @@ class _Rewrite:
             new = {**old, "prev_sha256": head}
             if old["id"] in self.records:
                 new = {key: new[key] for key in ("schema", "seq", "id", "source", "at", "prev_sha256", "imported") if key in new}
-                new.update(text=blank, forgotten={"at": self.now, "bytes": len(blank.encode("utf-8"))})
+                new.update(**S._without_salt(old), text=blank, forgotten={"at": self.now, "bytes": len(blank.encode("utf-8"))})
             if "forgotten" in new:  # its link is not made from any text
                 new["forgotten"] = {**new["forgotten"], "sha256": secrets.token_hex(32)}
             if "imported" in new:
                 digest = new["imported"]["sha256"]
                 if digest not in self.moved and new["imported"]["from"] == "merge":
-                    self.moved[digest] = soft_key(new["imported"]["ref"], new.get("at"))
+                    self.moved[digest] = new["imported"].get("origin_id") or soft_key(new["imported"]["ref"], new.get("at"))
                 if old["id"] in self.records:
                     self.moved.setdefault(digest, soft_key(new["imported"]["ref"], new.get("at")))
                 new["imported"] = {**new["imported"], "sha256": self.moved.get(digest, digest)}
@@ -282,7 +283,8 @@ class _Rewrite:
 
     @staticmethod
     def _plain(event):
-        return {key: value for key, value in event.items() if key not in ("salt", "check", "insisted")}
+        return {**{key: value for key, value in event.items() if key not in ("salt", "check", "insisted")},
+                **_S()._without_salt(event)}
 
     def _claim_event(self, old, claims):
         S, M, claim = self.S, self.S.SomniMemory, old["claim"]
@@ -340,7 +342,7 @@ class _Rewrite:
             new.pop("proposal_sha256", None)  # passes from before 0.12: a hash of everything they wrote
             if "merge" in old:
                 merge = {key: value for key, value in old["merge"].items() if key != "their_heads"}
-                if merge.get("fork"):
+                if merge.get("fork") and merge["fork"] not in self.origins:
                     merge["fork"] = self.moved.get(merge["fork"])
                 if "conflicts" in merge:
                     merge["conflicts"] = [{**c, "detail": "both sides changed it"} for c in merge["conflicts"]
@@ -400,6 +402,10 @@ class _Rewrite:
         shutil.copyfile(memory.store / "manifest.json", store / "manifest.json")
         (store / "memory.lock").touch(mode=0o600)
         S._write_bytes_durable(stage / "words.json", json.dumps(sorted(self.words)).encode("utf-8"))
+        # The committed logs no longer name the discarded images. Leave their names for crash recovery.
+        kept = {memory._image_path(d).name for r in self.transcript for d in r.get("images", ())}
+        removed = {memory._image_path(d).name for r in memory.transcript for d in r.get("images", ())} - kept
+        S._write_bytes_durable(stage / "images.json", json.dumps(sorted(removed)).encode("utf-8"))
         S.SomniMemory(stage, memory.subject_id).load()
 
 
@@ -432,6 +438,16 @@ def finish(store):
     if (ready / "words.json").exists():
         for word in json.loads((ready / "words.json").read_text()):
             (store / S.ACTIONS_DIR / f"{word}.py").unlink(missing_ok=True)
+    if (ready / "images.json").exists():
+        folder = store / "images"
+        S._no_symlink(folder)
+        for name in json.loads((ready / "images.json").read_text()):
+            digest, _, suffix = name.partition(".")
+            if not S.SHA256.fullmatch(digest) or suffix not in S.IMAGE_SUFFIX.values():
+                raise AmnesiaError("invalid image name in pending erasure")
+            (folder / name).unlink(missing_ok=True)
+        if folder.is_dir():
+            S._sync_directory(folder)
     S._sync_directory(store)
     shutil.rmtree(ready)
 
@@ -447,6 +463,10 @@ def erase(memory, nodes, *, moved=None):
         try:
             new = _Rewrite(memory, set(nodes), moved)
             new.write(stage)
+            # These vectors are rebuildable. Drop them before committing, while the old text still gives
+            # us their keys. Recovery then needs neither a copy of the text nor a hash of it.
+            if gone:
+                _drop_search(memory, gone)
             os.rename(stage, memory.store / S.AMNESIA_READY)
         except BaseException:
             shutil.rmtree(stage, ignore_errors=True)
@@ -456,12 +476,6 @@ def erase(memory, nodes, *, moved=None):
         memory.__dict__.pop("_segment_cache", None)
         vault = (memory.store / S.VAULT_DIR).is_dir()
         memory._load_locked(force=True)  # finishes the swap
-        _drop_search(memory, gone)
-        kept = {d["sha256"] for r in memory.transcript for d in r.get("images", ())}
-        for record in gone:
-            for descriptor in record.get("images", ()):
-                if descriptor["sha256"] not in kept:
-                    memory._image_path(descriptor).unlink(missing_ok=True)
         memory._image_store_bytes = None
         if vault:
             memory.write_vault()
@@ -473,7 +487,7 @@ def erase(memory, nodes, *, moved=None):
 def _drop_search(memory, gone):
     E = _S()._embed_module()
     if E.settings() is not None:
-        E.drop(memory, [_S().search_text(record) for record in gone])
+        E.drop(memory, [_S().search_text(record) for record in gone], strict=True)
     else:  # a cache from when search by meaning was on: it can be built again
         for suffix in ("", "-wal", "-shm"):
             pathlib.Path(f"{memory.workspace}/embeddings.sqlite{suffix}").unlink(missing_ok=True)
@@ -500,6 +514,10 @@ def same_record(a, b):
         return True
     if a.get("at") != b.get("at") or a["source"] != b["source"]:
         return False
+    left, right = S._entry_identity(a), S._entry_identity(b)
+    if left and right:
+        return left == right
+    # Older stubs have no surviving identifier.
     return "forgotten" in a or "forgotten" in b or (a["text"] == b["text"] and a.get("salt") == b.get("salt"))
 
 
@@ -511,8 +529,9 @@ def same_event(a, b):
     subject = lambda e: (e.get("op"), e.get("at"), e.get("author"), e.get("claim_id") or (e.get("claim") or {}).get("id"))  # noqa: E731
     if subject(a) != subject(b):
         return False
-    if "salt" in a and "salt" in b:
-        return a["salt"] == b["salt"]
+    left, right = S._entry_identity(a), S._entry_identity(b)
+    if left and right:
+        return left == right
     if "claim" in a:
         return _S()._is_erased(a["claim"]) or _S()._is_erased(b["claim"]) or a["claim"]["text"] == b["claim"]["text"]
     return True

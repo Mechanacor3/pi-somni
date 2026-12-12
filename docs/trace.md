@@ -34,6 +34,9 @@ likely (1)
 | `likely` (default) | Also the claim it replaced; the prompt and tool results of the turn a reply answers; and an older memory or record holding a name or number that nothing the claim cites holds |
 | `possible` | Also everything in view: the records the dream reviewed, the session's earlier replies, and the memories the dreamer was shown |
 
+The default trace, claim checks and `somni amnesia` skip building the full set of possible links between
+dreams and older memories. Use `--width possible` when you need those links on a large store.
+
 Use `likely` to find what to check. `possible` is for "could this have had any influence at all?", and usually names many
 memories that only stood nearby.
 

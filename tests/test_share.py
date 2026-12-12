@@ -77,6 +77,7 @@ class ShareTest(unittest.TestCase):
 
     def test_a_draft_with_personal_details_is_refused_with_what_to_fix(self):
         cases = {"/home/quinn/ci/run.sh": "a home path", "mail ops@example.com": "an email address",
+                 'password="long test phrase"': "a secret",
                  "ssh 10.0.0.12": "an IP address", "key sk-abcdefghijklmnop1234": "a key or token",
                  "ask Quentin first": "a name that identifies the user", str(self.root / "proj"): "a local path"}
         for text, why in cases.items():

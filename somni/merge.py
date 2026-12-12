@@ -69,22 +69,25 @@ def _known_records(ours):
     for r in ours.transcript:
         if (r.get("imported") or {}).get("from") == ORIGIN:
             out[r["imported"]["sha256"]] = r["id"]
-            out.setdefault(A.soft_key(r["imported"]["ref"], r.get("at")), r["id"])
+            out.setdefault(r["imported"].get("origin_id") or A.soft_key(r["imported"]["ref"], r.get("at")), r["id"])
     return out
 
 
 def _known_copy(known, record, soft):
     from somni import amnesia as A
-    return known.get(_S()._record_hash(record)) or (known.get(A.soft_key(record["id"], record.get("at"))) if soft else None)
+    S = _S()
+    return (known.get(S._record_hash(record)) or known.get(S._entry_identity(record))
+            or (known.get(A.soft_key(record["id"], record.get("at"))) if soft else None))
 
 
 def _forks(theirs, k):
-    """How an earlier merge may have named this fork: by the hash of its first own record, or that record's soft key."""
+    """Stable identity of the first new record, plus names used by older merges."""
     from somni import amnesia as A
     if len(theirs.transcript) <= k:
         return []
     first = theirs.transcript[k]
-    return [_S()._record_hash(first), A.soft_key(first["id"], first.get("at"))]
+    identity = _S()._entry_identity(first)
+    return [*([identity] if identity else []), _S()._record_hash(first), A.soft_key(first["id"], first.get("at"))]
 
 
 def _earlier(ours, forks):
@@ -158,8 +161,16 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
     report = {"from": label, "base": {"records": k, "note_events": nb}, "forgetting": forgetting}
 
     # Forgetting in the shared records.
-    theirs_forgot = [i for i in range(k) if "forgotten" in theirs.transcript[i] and "forgotten" not in ours.transcript[i]]
-    ours_forgot = [i for i in range(k) if "forgotten" in ours.transcript[i] and "forgotten" not in theirs.transcript[i]]
+    def more_forgotten(a, b):
+        return [i for i, (left, right) in enumerate(zip(a.transcript[:k], b.transcript))
+                if "forgotten" in left and ("forgotten" not in right or (a._is_blank(left) and not b._is_blank(right)))]
+
+    theirs_forgot = more_forgotten(theirs, ours)
+    ours_forgot = more_forgotten(ours, theirs)
+    if forgetting == "conflict":
+        # Explicit erasure is settled in every mode. Only age-based forgetting is a choice.
+        theirs_forgot = [i for i in theirs_forgot if not S._is_erased(theirs.transcript[i])]
+        ours_forgot = [i for i in ours_forgot if not S._is_erased(ours.transcript[i])]
     if forgetting == "conflict" and (theirs_forgot or ours_forgot):
         listed = [ours.transcript[i]["id"] for i in (theirs_forgot + ours_forgot)[:MAX_LISTED]]
         raise MergeError(f"forgetting conflict: the other side forgot {len(theirs_forgot)} shared record(s) this one "
@@ -203,9 +214,10 @@ def plan(ours, theirs, *, forgetting="wins", unrelated=False, label="fork"):
         seq += 1
         copy = {key: value for key, value in record.items()
                 if key not in ("schema", "seq", "id", "prev_sha256", "salt", "forgotten", "imported",
-                               "shown", "after")}  # IDs of the other store: here they would name other memories
+                               "shown", "after", "entry_id")}  # IDs of the other store: here they would name other memories
         copy = {"schema": S.SCHEMA, "seq": seq, "id": f"t{seq:06d}", **copy, "prev_sha256": head, **S._salt(),
                 "imported": {"from": ORIGIN, "fork": label, "ref": record["id"], "sha256": digest,
+                             **({"origin_id": identity} if (identity := S._entry_identity(record)) else {}),
                              **({"forgotten": True} if "forgotten" in record else {})}}
         head = S.sha(copy)
         imported.append(copy)
@@ -401,12 +413,14 @@ def apply(ours, theirs, details):
             prepared, next_claim, rejected = ours._prepare_dream(details["operations"], False, None, None)
             forget = {}
             if details["forget"]:
-                quotes = ours._cited_quotes(prepared)
+                quotes, images = ours._cited_quotes(prepared), ours._cited_images(prepared)
                 for index in details["forget"]:
                     record = ours.transcript[index]
                     their_stub = theirs.transcript[index]
                     when = S._parse_time(their_stub["forgotten"].get("at")) or S._now()
-                    stub = ours._stub(record, quotes.get(record["id"], ()), when)
+                    cited = quotes.get(record["id"], ())
+                    stub = (ours._blank(record, cited, when, images.get(record["id"], ()))
+                            if theirs._is_blank(their_stub) else ours._stub(record, cited, when))
                     if stub is not None:
                         forget[record["seq"]] = stub
             bound = details["bound"]
@@ -472,6 +486,8 @@ def merge(workspace: pathlib.Path, subject: str, source: pathlib.Path, *, forget
             report["erased"] = {"count": len(gone), "note": "the copy kept aside still holds what the other side erased: delete it"}
         elif gone:
             report["erased"] = {"count": len(gone), "note": "the other side's user erased these, so they are erased here too"}
+        if dry_run and gone:
+            report["erased"]["ids"] = gone
         if dry_run or (report["result"] == "up to date" and not gone):
             return {**report, **({"dry_run": True} if dry_run else {})}
         if details is None:

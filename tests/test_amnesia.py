@@ -188,6 +188,38 @@ class AmnesiaTest(unittest.TestCase):
                 break
         self.assertEqual(outcomes, {True, False})
 
+    def test_reopening_finishes_removing_images_and_vectors_after_an_interruption(self):
+        m = self.everywhere()
+        path = m._image_path(m.transcript[-1]["images"][0])
+        cache = m.workspace / "embeddings.sqlite"
+        cache.write_bytes(b"old search data")
+        with mock.patch.dict(os.environ, {"SOMNI_EMBEDDINGS_URL": ""}):
+            with mock.patch.object(A, "finish", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                A.erase(m, ["t000005"])
+            reopened = SomniMemory(m.workspace, "pi", scheduled_verification=True).load()
+            self.assertTrue(S._is_erased(reopened.transcript[-1]))
+        self.assertFalse(path.exists())
+        self.assertFalse(cache.exists())
+
+    def test_a_failed_vector_cleanup_leaves_the_original_available_for_retry(self):
+        say(self.memory, "a record to erase")
+        cache = self.memory.workspace / "embeddings.sqlite"
+        cache.write_bytes(b"invalid sqlite file")
+        with mock.patch.dict(os.environ, {"SOMNI_EMBEDDINGS_URL": "unused", "SOMNI_EMBEDDINGS_CACHE": ""}):
+            with self.assertRaisesRegex(OSError, "cannot remove search vectors"):
+                A.erase(self.memory, ["t000001"])
+        self.assertEqual(self.open().transcript[0]["text"], "USER: a record to erase")
+        self.assertFalse((self.memory.store / A.STAGE).exists())
+
+    def test_a_picture_still_in_use_survives(self):
+        m = self.everywhere()
+        path = m._image_path(m.transcript[-1]["images"][0])
+        m.set_phase("open")
+        m.record("tool_result", "another screenshot", images=[{"mimeType": "image/png", "data": base64.b64encode(PNG).decode()}])
+        m.set_phase("closed")
+        A.erase(m, ["t000005"])
+        self.assertEqual(path.read_bytes(), PNG)
+
     def test_an_old_message_without_a_salt_can_not_be_guessed_either(self):
         with mock.patch.object(S, "_salt", dict):  # as before 0.12
             m = self.everywhere(skip=False)
@@ -235,6 +267,69 @@ class AmnesiaTest(unittest.TestCase):
     def merge(self, into, source, **options):
         return M.merge(self.root / into, "pi", self.root / source, label=source, **options)
 
+    def test_same_second_different_messages_and_claims_are_not_the_same_entry(self):
+        b = self.fork()
+        for m, word in ((self.memory, "agate"), (b, "jasper")):
+            ref, = say(m, word)
+            learn(m, add(word, ref, word))
+        self.erase_found(b, "jasper")
+        preview = self.merge("a", "b", dry_run=True)
+        self.assertEqual(preview["base"], {"records": 2, "note_events": 2})
+        self.assertNotIn("erased", preview)
+        self.merge("a", "b")
+        a = self.open()
+        self.assertEqual(a.transcript[2]["text"], "USER: agate")
+        self.assertEqual(a.claims["n000003"]["text"], "agate")
+        self.assertEqual(a.claims["n000003"]["state"], "active")
+
+    def test_separate_imports_at_the_same_time_keep_their_own_erasure_history(self):
+        b = self.fork()
+        N.restore(self.root / "fork.tar.gz", self.root / "c", SomniMemory)
+        say(self.memory, "only local")
+        for m, word in ((b, "agate"), (self.open("c"), "jasper")):
+            ref, = say(m, word)
+            learn(m, add(word, ref, word))
+        self.merge("a", "b")
+        self.merge("a", "c")
+        self.erase_found(self.open("c"), "jasper")
+        self.merge("a", "c")
+        a = self.open()
+        self.assertEqual(a.transcript[3]["text"], "USER: agate")
+        self.assertTrue(S._is_erased(a.transcript[4]))
+        self.assertEqual(a.claims["n000003"]["text"], "agate")
+        self.assertTrue(S._is_erased(a.claims["n000004"]))
+        self.assertEqual(self.merge("a", "b")["result"], "up to date")
+
+    def test_erasing_the_first_import_in_its_source_also_erases_its_claim_here(self):
+        b = self.fork()
+        say(self.memory, "only local")
+        ref, = say(b, "jasper")
+        learn(b, add("jasper", ref, "jasper"))
+        self.merge("a", "b")
+        self.erase_found(b, "jasper")
+        self.merge("a", "b", forgetting="conflict")
+        a = self.open()
+        self.assertTrue(S._is_erased(a.transcript[3]))
+        self.assertTrue(S._is_erased(a.claims["n000003"]))
+        self.assertEqual(self.merge("a", "b")["result"], "up to date")
+
+    def test_explicit_erasure_wins_even_when_ordinary_forgetting_would_conflict(self):
+        b = self.fork()
+        self.erase_found(b, "Zanzibar")
+        self.merge("a", "b", forgetting="conflict")
+        self.assertEqual(holding(self.open().store, "Zanzibar"), [])
+
+    def test_a_privacy_stub_wins_over_a_short_message_on_merge(self):
+        b = self.fork()
+        say(self.memory, "only local")
+        learn(b, {"op": "skip", "kind": "health", "ref": "t000002"}, now="2026-03-03T09:00:00Z")
+        self.assertTrue(b._is_blank(b.load().transcript[1]))
+        self.merge("a", "b")
+        record = self.open().transcript[1]
+        self.assertTrue(b._is_blank(record))
+        self.assertNotIn("in May", record["text"])
+        self.assertIn("Zanzibar", record["text"])  # a quote still needed by n000002
+
     def test_another_copy_can_not_bring_it_back(self):
         b = self.fork()
         said = say(b, "the hotel is booked", "staging is called heron", now="2026-01-06T09:00:00Z")
@@ -255,7 +350,9 @@ class AmnesiaTest(unittest.TestCase):
         said = say(b, "staging is called heron")
         learn(b, add("Staging is called heron.", said[0], "heron"), add("Pack for Zanzibar.", "t000002", "Zanzibar"))
         self.erase_found(self.memory, "zanzibar")
-        self.assertEqual(self.merge("b", "a", dry_run=True)["erased"]["count"], 3)
+        preview = self.merge("b", "a", dry_run=True)["erased"]
+        self.assertEqual(preview["count"], 3)
+        self.assertEqual(preview["ids"], ["n000002", "n000004", "t000002"])
         self.assertTrue(holding(b.store, "zanzibar"))
         self.merge("b", "a")
         b = self.open("b")

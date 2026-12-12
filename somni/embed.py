@@ -164,19 +164,23 @@ def rank(memory, records, text_of, query):
     return {seq: position for position, seq in enumerate(closest)}
 
 
-def drop(memory, texts):
+def drop(memory, texts, *, strict=False):
     """Delete the vectors of forgotten texts. A cache that is off, missing or busy must not stop the night."""
     conf = settings()
     if conf is None or not texts or not os.path.exists(conf["cache"] or os.path.join(str(memory.workspace), "embeddings.sqlite")):
         return
     try:
-        index = memory.__dict__.get("_embeddings") or Index(conf, memory.workspace)
+        index = memory.__dict__.get("_embeddings")
+        if index is None or index.conf != conf:
+            index = memory.__dict__["_embeddings"] = Index(conf, memory.workspace)
         keys = [index.key(piece) for text in texts for piece in chunks(text)]
         with index.db:
             index.db.executemany("DELETE FROM vectors WHERE key = ?", [(key,) for key in keys])
         for key in keys:
             index.memo.pop(key, None)
     except (OSError, sqlite3.Error) as error:
+        if strict:
+            raise OSError(f"cannot remove search vectors before erasing ({error})") from error
         print(f"somni: forgotten text's search vectors not deleted ({error}); `somni embed` prunes them", file=sys.stderr)
 
 

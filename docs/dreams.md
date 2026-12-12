@@ -44,14 +44,15 @@ on, so that an old file copied twice doesn't outvote what you said.
 
 Records count together: a month said one week and the day said the next support "23 July". So does a verified memory that
 the claim replaces. For each claim the checker first names the part that is hardest to find and what gives it, and only then
-decides. A doubt about something the claim doesn't say, such as a year it leaves open, is dropped.
+decides. A partial verdict stays partial even if the checker paraphrases the doubtful part. If the checker
+answers twice for one claim, Somni marks that claim `not_checked`. Other claims keep their own verdicts.
 
 | Verdict | Meaning | What happens |
 |---|---|---|
 | `full` | The records support all of it | Saved as verified |
 | `partial` | They support part of it | Saved as uncertain, with the reason |
 | `conflicting` | A record or a current memory disagrees | Saved as uncertain, with the reason |
-| `not_checked` | The call failed twice, or its answer didn't cover this claim | Saved as uncertain |
+| `not_checked` | The checker was unavailable, failed twice or gave no single answer for this claim | Saved as uncertain |
 
 The next `/somni-dream` sees what was doubted and why, and can settle it. Nothing is lost in between. `claims.md` in the vault shows the verdict and
 the reason. Claims a dream itself calls uncertain aren't checked, and a pass without verified claims makes no extra

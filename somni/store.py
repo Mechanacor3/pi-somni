@@ -156,7 +156,8 @@ SUCCESS_CLAIM = re.compile(r"\b(done|fixed|finished|completed?|succeed(?:s|ed)?|
                            r"(?:tests?|checks?|it) pass|works|resolved|solved)\b|\u2705|\u2713", re.I)
 STATUSES = {"verified", "uncertain"}
 FILES = ("manifest.json", "state.json", "transcript.jsonl", "notes.jsonl", "dreams.jsonl", "memory.lock")
-VERIFIED_FILES = (*FILES, "wiki.jsonl", "journal.jsonl", ".transaction.json")
+VERIFIED_FILES = (*FILES, "wiki.jsonl", "journal.jsonl", ".transaction.json", AMNESIA_READY)
+FINGERPRINT_BYTES = 64 * 1024  # bound the cost of a quick check on every request
 VERIFY_AFTER_ACCESSES = 128
 VERIFY_AFTER_SECONDS = 60
 LOG_STATE = {
@@ -299,6 +300,16 @@ def _salt():
     """Random bytes in every log entry. The chain keeps an entry's hash after its text is gone, and a short text could be
     guessed and checked against that hash. The salt goes with the text, so the hash that stays says nothing."""
     return {"salt": secrets.token_hex(16)}
+
+
+def _entry_identity(entry):
+    """A stable link between copies when the salt must go. Independent of content and the chain."""
+    return sha(["somni-entry", entry["salt"]]) if "salt" in entry else entry.get("entry_id")
+
+
+def _without_salt(entry):
+    identity = _entry_identity(entry)
+    return {"entry_id": identity} if identity else {}
 
 
 def token_estimate(value):
@@ -871,7 +882,12 @@ class SomniMemory:
             except FileNotFoundError:
                 files[name] = None
             else:
-                files[name] = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                # Two same-size writes in one filesystem tick can have identical metadata, especially
+                # on tmpfs. Check short live logs by content too. Large logs still get scheduled audits.
+                digest = None
+                if name in LOG_STATE and stat.S_ISREG(info.st_mode) and 0 < info.st_size <= FINGERPRINT_BYTES:
+                    digest = sha(_read_regular(self.store / name, FINGERPRINT_BYTES))
+                files[name] = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns, digest)
         return files
 
     def _load_locked(self, *, force=False):
@@ -889,7 +905,7 @@ class SomniMemory:
         self._verify_locked()
         # Recovery can truncate logs and clear the journal. The next access takes
         # a fresh snapshot of the recovered files.
-        if current[".transaction.json"] is None:
+        if current[".transaction.json"] is None and current[AMNESIA_READY] is None:
             if self._fingerprints(VERIFIED_FILES) != current:
                 raise MemoryError("store changed during verification")
             self._verified = _VerifiedStore(current, monotonic())
@@ -906,6 +922,8 @@ class SomniMemory:
         _validate_limits(manifest.get("limits") or {})
         self.manifest = manifest
         if os.path.lexists(self.store / AMNESIA_READY):
+            self.__dict__.pop("_segment_cache", None)
+            self._image_store_bytes = None
             _amnesia_module().finish(self.store)  # erasing was interrupted after it was decided
         state = _read_json(self.store / "state.json")
         journal = self.store / ".transaction.json"
@@ -1095,7 +1113,7 @@ class SomniMemory:
             text += " | quotes kept: " + " … ".join(kept)
         if len(text.encode("utf-8")) >= len(record["text"].encode("utf-8")):
             return None  # nothing to gain
-        return {**{key: value for key, value in record.items() if key != "salt"}, "text": text,
+        return {**{key: value for key, value in record.items() if key != "salt"}, **_without_salt(record), "text": text,
                 "forgotten": {"sha256": sha(record), "at": _stamp(now),
                                                      "bytes": len(record["text"].encode("utf-8"))}}
 
@@ -1178,7 +1196,8 @@ class SomniMemory:
             text += " | quotes kept: " + " … ".join(kept)
         before = record.get("forgotten")
         cited = [descriptor for descriptor in record.get("images", ()) if descriptor["sha256"] in images]
-        return {**{key: value for key, value in record.items() if key not in ("salt", "images")}, "text": text,
+        return {**{key: value for key, value in record.items() if key not in ("salt", "images")},
+                **_without_salt(record), "text": text,
                 **({"images": cited} if cited else {}), "forgotten": {"sha256": _record_hash(record), "at": _stamp(now),
                               "bytes": before["bytes"] if before else len(record["text"].encode("utf-8"))}}
 
@@ -4016,7 +4035,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                  allow_empty=True, viewed_images=viewed, actions=options, dry=True,
                                  snapshot=daydream if daydream is not None else live, lenient_images=args.get("lenient_images") is True)
                 return {"n": len(asked["numbers"]), "system": C.SYSTEM, "prompt": asked["prompt"], "images": asked["images"]}
-            checks = C.answers(args["claim_check"], asked["numbers"], operations)
+            checks = C.answers(args["claim_check"], asked["numbers"])
             checks = {i: {**v, **({"reason": memory._mask(v["reason"])} if "reason" in v else {})} for i, v in checks.items()}
             passed.update(C.key(operations[i]) for i, v in checks.items() if v["verdict"] == "full")
             checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
@@ -4504,7 +4523,7 @@ def _claim_question(memory, personal, operations, passed):
     T, graphs = _trace_module(), {}
 
     def sources(store, claim_id):
-        graph = graphs.get(id(store)) or graphs.setdefault(id(store), T.Graph(store))
+        graph = graphs.get(id(store)) or graphs.setdefault(id(store), T.Graph(store, "likely"))
         return [row for row in T.sources(store, claim_id, "likely", graph=graph) if row["kind"] == "record"]
 
     return _claimcheck_module().question(memory, personal, operations, lambda store, text, n: store.rivals(text, n), sources, passed)
