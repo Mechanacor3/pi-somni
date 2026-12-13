@@ -101,6 +101,7 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | | `SOMNI_RUN_LABEL` | unset | Label on each recorded event, up to 96 UTF-8 bytes |
 | | `SOMNI_TAGS` | unset | JSON array of up to eight printable tags, each up to 96 UTF-8 bytes |
 | | `SOMNI_DAYDREAM` | unset | Set by Somni in a daydream worker |
+| | `SOMNI_DAYDREAM_PERSONAL` | unset | Set by Somni when a daydream can defer evidence for personal review |
 | | `SOMNI_DAYDREAM_FORK_OF` | unset | Set by Somni in a forked daydream worker: the parent session's ID |
 | | `SOMNI_JOURNAL_WORKER` | unset | Set by Somni in a background journal worker |
 | | `SOMNI_STORE` | unset | Path to an alternative `store.py` (development) |

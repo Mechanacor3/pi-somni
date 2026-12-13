@@ -332,6 +332,9 @@ class _Rewrite:
                                  if seq in self.stubs and digest == S.sha(self.memory.transcript[int(seq) - 1])}
             if "actions" in old:
                 new["actions"] = [self._word_event(e) for e in old["actions"] if e["name"] not in self.words]
+            for field in ("personal_deferred", "personal_reviewed"):
+                if field in old:
+                    new[field] = [ref for ref in old[field] if ref not in self.records]
             if "skipped" in old:
                 new["skipped"] = [body for body in old["skipped"] if body["ref"] not in self.records]
                 if len(new["skipped"]) != len(old["skipped"]):

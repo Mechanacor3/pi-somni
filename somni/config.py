@@ -202,6 +202,7 @@ ENV_ONLY = {
     "SOMNI_RUN_LABEL": "Label on each recorded event, up to 96 UTF-8 bytes",
     "SOMNI_TAGS": "JSON array of up to eight printable tags, each up to 96 UTF-8 bytes",
     "SOMNI_DAYDREAM": "Set by Somni in a daydream worker",
+    "SOMNI_DAYDREAM_PERSONAL": "Set by Somni when a daydream can defer evidence for personal review",
     "SOMNI_DAYDREAM_FORK_OF": "Set by Somni in a forked daydream worker: the parent session's ID",
     "SOMNI_JOURNAL_WORKER": "Set by Somni in a background journal worker",
     "SOMNI_STORE": "Path to an alternative `store.py` (development)",

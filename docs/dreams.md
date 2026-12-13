@@ -6,7 +6,8 @@ Run `/somni-dream [focus]` to consolidate recent transcript into claims. Somni c
 model for one pass, and reopens recording when the pass settles. While the dream has attempts left, a pass with an
 invalid operation (for example, a quote that does not match) commits nothing and comes back with every reason, so the
 dream can fix it and resubmit the whole pass. The last attempt commits what is valid and lists the rejected operations
-in the pass record. A quote of formatted tool output (a file read's line numbers, markdown emphasis, wrapped lines,
+in the pass record. This includes an unknown scope or a project change targeting a personal `p:` claim.
+A quote of formatted tool output (a file read's line numbers, markdown emphasis, wrapped lines,
 curly quotes) still matches when it appears once in its record, and is kept as the record spells it.
 
 A pass takes up to 128 operations. It adds, corrects, updates, retracts, merges or promotes claims, and is bound to the

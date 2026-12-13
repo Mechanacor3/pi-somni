@@ -506,6 +506,35 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.prompt("Anything else?")
         self.assertEqual(sum("Somni daydream d000001" in message for message in shown()), 1, shown())
 
+    @unittest.skipUnless(BINARY, "the daydream worker starts the host Pi binary")
+    def test_daydream_defers_personal_evidence_until_a_night_can_use_it(self):
+        self.pi.close()
+        personal = self.work / "personal"
+        store = self.work / ".pi" / "somni"
+        op = {"op": "add", "scope": "personal", "status": "uncertain", "text": "Prefers tea",
+              "evidence": [{"ref": "t000001", "quote": "prefer tea"}]}
+        self.upstream.script = plan_script({"I prefer tea": [], "Dream pass.": [[("somni_dream", {
+            "proposal_json": json.dumps({"schema": 1, "operations": [op]})})]]})
+        env = {"SOMNI_PERSONAL": str(personal), "SOMNI_DAYDREAM_EVERY_TURNS": "1"}
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
+        self.pi.prompt("I prefer tea. The project uses tabs.")
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline and not SomniMemory(store, "pi").load().dreams:
+            time.sleep(0.3)
+        self.assertEqual(SomniMemory(store, "pi").load().personal_pending(), ["t000001"])
+        self.assertFalse(SomniMemory(personal, "personal").load().claims)
+        self.pi.close()
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port,
+                            env={"SOMNI_PERSONAL": str(personal), "SOMNI_DREAM_RECORDS": "1"})
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        memory = SomniMemory(store, "pi").load()
+        self.assertFalse(memory.personal_pending())
+        self.assertFalse(memory.claims)
+        self.assertEqual(memory.dreams[-1]["personal_reviewed"], ["t000001"])
+        self.assertEqual(SomniMemory(personal, "personal").load().transcript[0]["text"], "USER: prefer tea")
+        self.assertIn("Daydreams set aside t000001", str(self.upstream.requests))
+
     def test_a_night_works_through_a_backlog_oldest_first_and_the_footer_counts_what_waits(self):
         self.pi.close()
         empty = json.dumps({"schema": 1, "operations": []})

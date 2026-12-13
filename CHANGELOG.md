@@ -16,6 +16,9 @@
   lives. `somni doctor` checks the configured destination without creating it. When personal memory is off,
   dreams report how many personal changes they skipped and save valid project work. Direct personal notes
   still require a personal store.
+- **Long sessions.** When personal memory is on, daydreams can set aside source IDs for a later night to
+  check, even after the conversation moves on. On the final attempt, a bad scope no longer blocks other
+  valid changes in the pass.
 - **Safer merges.** Two forks can write different messages or claims in the same second. Erasing one could
   remove the other on merge. Somni now distinguishes them using the random value it gave each entry when it was
   written. For [older copies](docs/containers.md), check the new list of affected IDs in `somni merge --dry-run`.

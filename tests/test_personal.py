@@ -133,6 +133,64 @@ class PersonalTest(unittest.TestCase):
         self.assertFalse(self.personal.load().claims)
         self.assertEqual(self.a.dreams[-1]["personal_skipped"], 1)
 
+    def test_bad_scopes_reject_only_their_operations_on_the_final_attempt(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: Ship on Fridays. I like tea."))
+        local = {"op": "add", "text": "Ship on Fridays", "status": "uncertain", "evidence": [{"ref": ref}]}
+        private = {**local, "text": "Likes tea", "scope": "personal"}
+        ops = [{**local, "scope": "team"}, private, local,
+               {"op": "promote", "scope": "project", "claim_id": "p:n000001", "salience": 5}]
+        proposal = json.dumps({"schema": 1, "operations": ops})
+        with self.assertRaisesRegex(SomniError, "nothing committed"):
+            _handle_request(self.a, "dream", {"proposal_json": proposal, "check": True}, writable=True, personal=self.personal)
+        self.assertFalse(self.a.load().dreams)
+        self.assertFalse(self.personal.load().dreams)
+        result = self.dream(self.a, *ops)
+        self.assertEqual([r["index"] for r in result["rejected"]], [0, 3])
+        self.assertTrue(all("scope" in r["reason"] for r in result["rejected"]))
+        self.assertEqual(result["added_count"], 2)
+        self.assertEqual(self.a.load().claims["n000001"]["text"], "Ship on Fridays")
+        self.assertEqual(self.personal.load().claims["n000001"]["text"], "Likes tea")
+        result = _handle_request(self.a, "dream", {"proposal_json": proposal}, writable=True)
+        self.assertEqual((result["added_count"], result["personal_skipped"]), (1, 1))
+        self.assertEqual([r["index"] for r in result["rejected"]], [0, 3])
+
+    def test_a_night_reviews_deferred_sources_in_bounds_before_continuing_the_backlog(self):
+        ids = self.session(self.a, *(("ordinary_observation", f"USER: My preference {i}") for i in range(16)))
+        ops = [{"op": "add", "text": "Never persist this draft", "status": "uncertain", "scope": "personal",
+                "evidence": [{"ref": ref}]} for ref in [*ids[:3], ids[0], ids[-1], "t999999", "p:t000001"]]
+        proposal = json.dumps({"schema": 1, "operations": ops})
+        live = _handle_request(self.a, "dream", {"proposal_json": proposal, "defer_personal": True},
+                               writable=True, daydream=10)
+        self.assertEqual(live["personal_deferred"], ids[:3])
+        self.assertNotIn("Never persist", str(self.a.load().dreams))
+        self.assertFalse(self.a.claims)
+        def night():
+            return _handle_request(self.a, "recent", {"backlog": True, "related": True, "record_limit": 2},
+                                   writable=True, personal=self.personal, viewed=set())
+        first = night()
+        self.assertEqual(first["personal_review"], ids[:2])
+        self.assertEqual((first["through"], first["remaining"]), (10, 7))
+        self.assertEqual([r["id"] for r in first["records"]], ids[:2])
+        commit = {"through": first["through"], "personal_review": first["personal_review"], "check": True}
+        bad = json.dumps({"schema": 1, "operations": [{"op": "bad"}]})
+        with self.assertRaisesRegex(SomniError, "nothing committed"):
+            _handle_request(self.a, "dream", {**commit, "proposal_json": bad}, writable=True, personal=self.personal)
+        self.assertEqual(night()["personal_review"], ids[:2])
+        lesson = {**ops[0], "text": "My preference 0", "status": "verified",
+                  "evidence": [{"ref": ids[0], "quote": "My preference 0"}]}
+        _handle_request(self.a, "dream", {**commit, "proposal_json": json.dumps({"schema": 1, "operations": [lesson]})},
+                        writable=True, personal=self.personal)
+        self.assertEqual(self.personal.load().claims["n000001"]["text"], "My preference 0")
+        second = night()
+        self.assertEqual([r["id"] for r in second["records"]], [ids[2], ids[10]])
+        self.assertEqual((second["through"], second["remaining"]), (11, 5))
+        self.assertEqual(self.a.load().personal_pending(), [ids[2]])
+        from somni import amnesia
+        amnesia.erase(self.a, [ids[2]])
+        self.assertNotIn("personal_review", night())
+        self.assertFalse(self.a.load().personal_pending())
+        self.assertNotIn(ids[2], self.a.dreams[0]["personal_deferred"])
+
     def test_scoped_recall_and_literal_ids_when_the_project_has_many_matches(self):
         ref, = self.session(self.a, ("ordinary_observation", "USER: I prefer t000042 examples. Private project details."))
         def add(text):

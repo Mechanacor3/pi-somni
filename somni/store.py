@@ -2302,7 +2302,8 @@ class SomniMemory:
 
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
               snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
-              redreamed=(), insisted=(), checks=None, dry=False, strict=False, personal_skipped=0):
+              redreamed=(), insisted=(), checks=None, dry=False, strict=False, personal_skipped=0,
+              personal_deferred=(), personal_reviewed=()):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -2330,7 +2331,8 @@ class SomniMemory:
         ``checks`` is {operation index: verdict} from the claim check (claimcheck.py): a claim without full support is saved
         as uncertain, with the verdict. ``dry`` validates the pass and saves nothing.
 
-        ``personal_skipped`` counts operations left out because the session has no personal store. Only the count is logged.
+        ``personal_skipped`` counts changes omitted with personal memory off. A daydream whose parent uses
+        personal memory defers only record IDs for a later night to review.
 
         ``strict``: the dreamer wasn't told what the user's privacy settings allow, so what it skipped is still to be judged.
         """
@@ -2394,7 +2396,9 @@ class SomniMemory:
                                backlog=backlog, redreamed=redreamed, checks=checked, strict=strict,
                                insisted={body["id"] for op, body in prepared if op == "add" and (insisted is True or any(
                                    item["ref"] in insisted for item in body["evidence"]))},
-                               personal_skipped=personal_skipped, downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
+                               personal_skipped=personal_skipped, personal_deferred=personal_deferred,
+                               personal_reviewed=personal_reviewed, downgrades=downgrades,
+                               forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             self._load_locked(force=True)
             if forget:
                 self._write_forgotten(forget)
@@ -2422,6 +2426,9 @@ class SomniMemory:
                 if index in rejected:
                     continue
                 try:
+                    # Valid scopes have already been routed and stripped by _dream_layered.
+                    if isinstance(operation, dict) and "scope" in operation:
+                        raise MemoryError("scope must be project or personal and agree with claim targets")
                     if isinstance(operation, dict) and isinstance(operation.get("op"), str) and operation["op"] in ACTION_OPS:
                         if actions is None:
                             raise MemoryError("action words are disabled (SOMNI_ACTIONS=1 enables them)")
@@ -2658,7 +2665,7 @@ class SomniMemory:
 
     def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
                       downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=(), checks=None, strict=False,
-                      personal_skipped=0):
+                      personal_skipped=0, personal_deferred=(), personal_reviewed=()):
         """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway, ``checks`` {ID: verdict}. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
@@ -2720,6 +2727,10 @@ class SomniMemory:
             dream["image_downgrades"] = list(downgrades)
         if personal_skipped:
             dream["personal_skipped"] = personal_skipped
+        if personal_deferred:
+            dream["personal_deferred"] = sorted(personal_deferred)
+        if personal_reviewed:
+            dream["personal_reviewed"] = sorted(personal_reviewed)
         if skipped or redreamed:
             dream["privacy"] = _privacy_module().fingerprint(dream["salt"], strict=strict)
         if skipped:
@@ -2869,6 +2880,15 @@ class SomniMemory:
                   if claim["state"] == "active" and (verdict := claim.get("check", {}).get("verdict"))
                   and (verdict == "not_checked" or verdict != "full" and claim["id"] in last)}
         return [{**claim, "doubt": doubts[claim["id"]]} for claim in self.claims_by_id(list(doubts)[-limit:])]
+
+    def personal_pending(self):
+        """Daydream evidence still waiting for a night with access to personal memory."""
+        pending = set()
+        for dream in self.dreams:
+            pending.update(dream.get("personal_deferred", ()))
+            pending.difference_update(dream.get("personal_reviewed", ()))
+        return sorted(ref for ref in pending if (r := self._records_by_id.get(ref))
+                      and "forgotten" not in r and not _is_erased(r))
 
     def day_lessons(self, limit=64):
         """Unverified claims that daydreams added since the last offline dream: tonight's dream checks them."""
@@ -3856,6 +3876,7 @@ def _dream_summary(dream):
             **({"usage": dream["usage"]} if dream.get("usage") else {}),
             **({"added_ids": dream["added_ids"]} if dream.get("added_ids") else {}),
             **({"personal_skipped": dream["personal_skipped"]} if dream.get("personal_skipped") else {}),
+            **({"personal_deferred": dream["personal_deferred"]} if dream.get("personal_deferred") else {}),
             **({"skipped": _privacy_module().describe(dream["skipped_new"])} if dream.get("skipped_new") else {}),
             "merged_count": dream.get("merged_count", default), "rejected_count": len(dream.get("rejected", [])),
             "operation_count": dream["operation_count"], "transcript_count": dream["transcript_count"],
@@ -3868,7 +3889,7 @@ DAYDREAM_OVERLAP = 8  # records before the last pass's head that a daydream sees
 
 
 def _recent(memory, include_images, viewed, *, record_limit=DEFAULT_DREAM_RECORDS,
-            record_bytes=DEFAULT_DREAM_RECORD_BYTES, head=None, related=False, backlog=False, refs=None):
+            record_bytes=DEFAULT_DREAM_RECORD_BYTES, head=None, related=False, backlog=False, refs=None, personal=False):
     """The records a dream reviews: the newest `record_limit` up to the head. A daydream (`head` set) starts a few
     records before the last pass's head instead, so it doesn't resend records earlier passes already reviewed.
 
@@ -3888,6 +3909,22 @@ def _recent(memory, include_images, viewed, *, record_limit=DEFAULT_DREAM_RECORD
         records = [memory._records_by_id[ref] for ref in sorted(refs)]
         chunk = {"through": last, "remaining": max(0, len(records) - record_limit)}
         records = records[:record_limit]
+    elif head is None and backlog and personal and (pending := memory.personal_pending()):
+        # Spend the normal window on deferred sources first. Never rewind the main review cursor or
+        # silently advance it past new records displaced by those sources.
+        review = pending[:record_limit]
+        free = record_limit - len(review)
+        through = min(len(records), last + free)
+        chunk = {"personal_review": review}
+        remaining = len(pending) - len(review) + len(records) - through
+        if remaining:
+            chunk.update(through=through, remaining=remaining)
+        selected = set(review)
+        for r in reversed(records[:through]):
+            if len(selected) >= record_limit:
+                break
+            selected.add(r["id"])
+        records = [memory._records_by_id[ref] for ref in sorted(selected)]
     elif head is None and backlog and len(records) - last > record_limit:
         start = max(0, last - DAYDREAM_OVERLAP)
         if start:
@@ -4065,6 +4102,11 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                 raise MemoryError("through must be a transcript count")
             live = through
         both = personal if daydream is None else None
+        review = args.get("personal_review") or []
+        if review and (both is None or args.get("wiki_only") or args.get("redreamed") or not isinstance(review, list)
+                       or len(review) > DEFAULT_DREAM_RECORDS or not all(isinstance(ref, str) for ref in review)
+                       or not set(review).issubset(memory.load().personal_pending())):
+            raise MemoryError("personal review must name pending daydream records")
         checks = None
         if method == "dream_check" or "claim_check" in args:
             C = _claimcheck_module()
@@ -4092,6 +4134,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
         dream, layered = _dream_layered(memory, both, parsed, partial=True, **({"checks": checks} if checks else {}),
                                         check=args.get("check") is True,
                                         allow_empty=True, viewed_images=viewed, actions=options,
+                                        defer_personal=daydream is not None and args.get("defer_personal") is True,
+                                        personal_reviewed=review,
                                         snapshot=daydream if daydream is not None else live, usage=args.get("usage"),
                                         lenient_images=args.get("lenient_images") is True,
                                         **({"shown": shown.ever} if shown else {}),
@@ -4267,7 +4311,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                          record_limit=args.get("record_limit", DEFAULT_DREAM_RECORDS),
                          record_bytes=args.get("record_bytes", DEFAULT_DREAM_RECORD_BYTES), head=daydream,
                          backlog=daydream is None and args.get("backlog") is True,
-                         related=args.get("related") is True,
+                         related=args.get("related") is True, personal=personal is not None,
                          refs=_whole(memory, args["redream"]) if redream else None)
         if personal is not None and daydream is None and args.get("related") is True:
             # The night dream sees the personal claims these records touch (and every personal standing one), so it
@@ -4724,7 +4768,7 @@ def _personal_pass(memory, personal, operations, project, rejected, options):
             return personal.dreams[-1]
 
 
-def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
+def _dream_layered(memory, personal, parsed, *, project_pass=True, defer_personal=False, **options):
     """Separate project documentation from personal facts. Only the project records a review of the session."""
     operations = parsed.get("operations") if isinstance(parsed, dict) else None
     if (not isinstance(operations, list) or len(operations) > MAX_DREAM_OPERATIONS
@@ -4737,7 +4781,9 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
             continue
         mine = _is_personal(op)
         if op.get("scope") not in (None, "personal", "project") or (mine and op.get("scope") == "project"):
-            raise MemoryError('nothing committed: scope must agree with project or personal targets')
+            # Reject in the ordinary simulation so a final partial attempt can still save its valid neighbours.
+            project_ops.append((index, op))
+            continue
         op = {key: value for key, value in op.items() if key != "scope"}
         (personal_ops if mine else project_ops).append((index, op))
     if not personal_ops:
@@ -4750,12 +4796,17 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, **options):
             raise MemoryError("personal memory is off in this session")
         # A skipped personal operation is not a failed project validation. Keep the review boundary even
         # on an all-personal pass, but leave privacy skips eligible for a future re-dream.
+        cited = {item["ref"] for _, op in personal_ops if isinstance(op.get("evidence"), list)
+                 for item in op["evidence"] if isinstance(item, dict) and isinstance(item.get("ref"), str)}
         if options.get("redreamed"):
-            deferred = {item["ref"] for _, op in personal_ops if isinstance(op.get("evidence"), list)
-                        for item in op["evidence"] if isinstance(item, dict) and isinstance(item.get("ref"), str)}
-            options["redreamed"] = [ref for ref in options["redreamed"] if ref not in deferred]
+            options["redreamed"] = [ref for ref in options["redreamed"] if ref not in cited]
+        deferred = set()
+        if defer_personal and options.get("snapshot"):
+            memory.load()
+            deferred = {ref for ref in cited if (r := memory._records_by_id.get(ref)) and r["seq"] <= options["snapshot"]
+                        and "forgotten" not in r and not _is_erased(r)}
         committed = memory.dream(project, **{**options, "checks": project_checks, "allow_empty": True,
-                                             "personal_skipped": len(personal_ops)})
+                                             "personal_deferred": deferred, "personal_skipped": 0 if deferred else len(personal_ops)})
         rejected = [{"index": project_ops[r["index"]][0], "reason": r["reason"]}
                     for r in (committed or {}).get("rejected", [])]
         return committed, {"personal": None, "rejected": rejected}

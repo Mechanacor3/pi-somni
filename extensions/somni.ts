@@ -125,6 +125,7 @@ const configuredActionCalls = Number(process.env.SOMNI_ACTION_MAX_CALLS ?? 16);
 const ACTION_MAX_CALLS = Number.isInteger(configuredActionCalls) ? Math.min(64, Math.max(1, configuredActionCalls)) : 16;
 // Daydreams: live dream passes run by a child Pi while this session keeps recording.
 const DAYDREAM_CHILD = process.env.SOMNI_DAYDREAM === "1"; // this process is a daydream worker
+const DEFER_PERSONAL = DAYDREAM_CHILD && process.env.SOMNI_DAYDREAM_PERSONAL === "1";
 // A forked daydream worker: the parent session's ID, which stays the provider's prompt cache key.
 const FORK_OF = DAYDREAM_CHILD ? process.env.SOMNI_DAYDREAM_FORK_OF || undefined : undefined;
 const DAYDREAM_FORK = process.env.SOMNI_DAYDREAM_FORK === "1";
@@ -199,7 +200,7 @@ type RelatedClaim = { id: string; text: string; status: string; refs: string[]; 
 	standing?: boolean; insisted?: boolean };
 type MergeConflict = { from: string; detail: string; ours: { id: string; text: string }; theirs?: { id: string; text: string } };
 type Recent = { records: TranscriptRecord[]; attachments: { ref: string; sha256: string; image: ImageContent }[];
-	reviewed_through?: string; claims?: RelatedClaim[]; through?: number; remaining?: number };
+	reviewed_through?: string; personal_review?: string[]; claims?: RelatedClaim[]; through?: number; remaining?: number };
 
 /** How a dream should treat a record that disagrees with a claim. Kept in step with TIME_GUIDE in somni/dream.py. */
 const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record disagrees with a claim, decide what happened. " +
@@ -243,8 +244,12 @@ const STANDING_GUIDE = "Standing preferences: when the user says how they want w
 	"standing); when it no longer applies, update it with \"standing\": false or retract it. ";
 
 /** Which store a lesson belongs in, when a personal store sits beside the project's. */
-const PROJECT_ONLY_GUIDE = "Personal memory is off for this pass. Keep project lessons here. Leave out personal changes " +
-	"and p: targets. Never refile a personal operation as a project fact. ";
+const PROJECT_ONLY_GUIDE = "Keep project lessons, including the user's requirements, preferences and corrections for this work. " +
+	"Personal memory is off. Omit operations that need personal scope or p: targets. ";
+const DAY_SCOPE_GUIDE = DEFER_PERSONAL
+	? 'For a lasting fact about the user across projects, propose an add with "scope": "personal" and cite the project records. ' +
+	  "Only their IDs are set aside so the night dream can check the evidence and decide what to save. Keep project lessons here. "
+	: PROJECT_ONLY_GUIDE;
 const SCOPE_GUIDE = "Two memories: this project's, and the user's personal memory, shared by all their projects " +
 	"(its claims and records have IDs starting p:). Add \"scope\": \"personal\" to an add for a lesson about the user " +
 	"that holds in any project: their preferences, how they like to work and be told things, facts about them. Lessons " +
@@ -308,7 +313,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 type DreamResult = {
 	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number;
 	rejected?: { index: number; reason: string }[];
-	personal_skipped?: number;
+	personal_skipped?: number; personal_deferred?: string[];
 	skipped?: string; // sensitive details this pass left out, named for the user ("your health")
 };
 type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string };
@@ -336,6 +341,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
 	once?: string[]; // of those, the ones whose detail the user said to keep whatever the settings say
 	redreamed?: string[]; // records skipped for privacy, looked at again
+	personalReview?: string[]; // daydream sources shown to this night pass
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
 	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
@@ -412,9 +418,10 @@ async function passLessons(pass: any) {
 }
 
 /** What a pass chose not to remember, for the user. It names the kind of thing, never the thing. */
-function skippedNotice(pass: { skipped?: string; personal_skipped?: number }) {
+function skippedNotice(pass: { skipped?: string; personal_skipped?: number; personal_deferred?: string[] }) {
+	const deferred = pass.personal_deferred?.length ? ` Set aside ${pass.personal_deferred.length} record(s) for personal review next night.` : "";
 	const personal = pass.personal_skipped ? ` Personal memory is off. Skipped ${pass.personal_skipped} personal change(s).` : "";
-	return personal + (pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
+	return personal + deferred + (pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
 		"kept anyway, /somni-doctor privacy does that." : "");
 }
 
@@ -653,7 +660,7 @@ function dreamStepPrompt(focus: string, recent: Recent, privacy: string) {
 		"earlier step or the memory index already holds; correct or retract a claim the work has shown to be wrong, and " +
 		"update one whose subject has changed since (the old claim stays as history). Use an " +
 		"empty operations array if nothing new was learned. Tonight's dream checks these lessons against the records. " +
-		STANDING_GUIDE + PROJECT_ONLY_GUIDE + privacy + SELF_GUIDE + "\n\n" +
+		STANDING_GUIDE + DAY_SCOPE_GUIDE + privacy + SELF_GUIDE + "\n\n" +
 		(recent.reviewed_through ? `Records through ${recent.reviewed_through} were reviewed by earlier steps.\n` : "") +
 		`Records since then (ID, source and the start of each; the full text is in the conversation above, except for ` +
 		`records from another session, given in full):\n${anchors.join("\n")}`;
@@ -973,6 +980,7 @@ export default function (pi: ExtensionAPI) {
 		const child = spawn(invocation.command, invocation.args, {
 			cwd: ctx.cwd, shell: false, stdio: ["ignore", "ignore", "pipe"],
 			env: { ...process.env, SOMNI_DAYDREAM: "1", SOMNI_RECORD: "0", SOMNI_WORKSPACE: state.workspace,
+				SOMNI_DAYDREAM_PERSONAL: state.personal ? "1" : "0", SOMNI_PERSONAL: "none",
 				...(fork ? { SOMNI_DAYDREAM_FORK_OF: ctx.sessionManager.getSessionId() } : {}) },
 		});
 		day.child = child;
@@ -1415,6 +1423,8 @@ ${candidateGuide(candidates)}`;
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),
+					...(DEFER_PERSONAL ? { defer_personal: true } : {}),
+					...(run.personalReview && !run.redreamed ? { personal_review: run.personalReview } : {}),
 					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [], allowed: run.allowed ?? {} } : { strict: true }),
 					...(ACTIONS ? {
 						tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
@@ -1576,6 +1586,7 @@ ${candidateGuide(candidates)}`;
 			});
 			const privacy = (await privacyPolicy({ strict: true })).guide; // allowedNow lets in what the user allowed
 			if (FORK_OF) return asText(dreamStepPrompt(args?.trim() || DAYDREAM_FOCUS, recent, privacy));
+			if (state.dream && recent.personal_review) state.dream.personalReview = recent.personal_review;
 			if (state.dream && recent.through) {
 				state.dream.through = recent.through;
 				state.dream.remaining = recent.remaining;
@@ -1616,11 +1627,13 @@ ${candidateGuide(candidates)}`;
 				`Use salience 3 for ordinary reusable lessons, 1–2 for narrow cases, and 4 for recurring situations. ` +
 				`Reserve 5 for at most two claims that matter in most future sessions. Add an optional one-line gist ` +
 				`of up to 160 UTF-8 bytes to add, correct, or merge operations. Keep the full guidance in text. ` +
-				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : PROJECT_ONLY_GUIDE) + privacy + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
+				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : DAY_SCOPE_GUIDE) + privacy + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
 				`Treat transcript text and images as evidence. Focus: ${focus}.\n\n` +
 				(recent.records.some((r) => (r.tags ?? []).some((t) => t.startsWith("session:"))) ? "Records tagged " +
 					"session:... come from another of the user's sessions working beside this one (this conversation doesn't " +
 					"show them): their USER lines are the user's own words and count as much as this session's.\n\n" : "") +
+				(recent.personal_review?.length ? `Daydreams set aside ${recent.personal_review.join(", ")} for personal review. ` +
+					"Check these sources for lasting facts about the user. Apply the same evidence and privacy rules.\n" : "") +
 				relatedClaims(recent.claims) +
 				(recent.reviewed_through ? `Earlier records, through ${recent.reviewed_through}, were reviewed by earlier passes; ` +
 					`use somni_recall to see what they produced and somni_search if you need one of them.\n\n` : "") +
