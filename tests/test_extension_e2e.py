@@ -1385,6 +1385,33 @@ sys.exit(store.main())
         self.assertEqual(code, 0, err)
         self.assertEqual(out.splitlines()[-1], "Somni dream d000001: 0 added, 0 rejected, 0 merged.")
 
+    def test_print_dream_keeps_project_work_when_personal_memory_is_off(self):
+        self.pi.prompt("Anything new?")
+        self.pi.close()
+        ops = [{"op": "add", "scope": "personal", "status": "uncertain", "text": "Likes tea.", "evidence": [{"ref": "t000001"}]},
+               {"op": "add", "status": "uncertain", "text": "Check for updates.", "evidence": [{"ref": "t000001"}]}]
+        self.upstream.script = plan_script({"Dream pass.": [[("somni_dream", {
+            "proposal_json": json.dumps({"schema": 1, "operations": ops})})]]})
+        code, out, err = PiSession("extensions/somni.ts", self.work, self.upstream.port, mode="text",
+                                   prompt="/somni-dream", env={"SOMNI_PERSONAL": "none"}).finish()
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 added, 0 rejected", out)
+        self.assertIn("Personal memory is off. Skipped 1 personal change", out)
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Check for updates."])
+        self.assertEqual(len(memory.dreams), 1)
+
+    def test_doctor_sees_an_explicit_personal_store_in_print_mode(self):
+        self.pi.close()
+        home = self.work / "personal"
+        code, _, out = PiSession("extensions/somni.ts", self.work, self.upstream.port, mode="text",
+                                 prompt="/somni-doctor", env={"SOMNI_PERSONAL": str(home)}).finish()
+        self.assertEqual(code, 0, out)
+        self.assertIn("personal memory is on in this session", out)
+        self.assertIn("Store verified.", out)
+        self.assertIn("personal", out)
+        self.assertFalse(self.upstream.requests)
+
     def test_a_config_file_sets_options_and_somni_doctor_checks_it_offline(self):
         self.pi.close()
         (self.work / ".pi" / "somni.conf").write_text("store:\n  path: memory-here\nindex.bytes: 300\nactions.enable: true\n")
@@ -1400,6 +1427,7 @@ sys.exit(store.main())
         self.assertEqual(code, 0, out)
         self.assertEqual(len(self.upstream.requests), requests)  # no model call
         self.assertIn("Somni doctor (pi-somni", out)
+        self.assertIn("personal memory is off in this session", out)
         self.assertIn("did you mean actions.enabled?", out)
         self.assertRegex(out, r"index\.bytes\s+300\s+\(.*somni\.conf:3\)")  # sourced from the file, not the environment
         self.assertIn("also holds a store", out)  # the session before the file used .pi/somni

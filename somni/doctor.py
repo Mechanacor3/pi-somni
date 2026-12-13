@@ -40,8 +40,8 @@ class Report:
         return sum(1 for item in self.items if item["level"] == level)
 
 
-def _short(path):
-    home = os.path.expanduser("~")
+def _short(path, home=None):
+    home = home or os.path.expanduser("~")
     text = str(path)
     return "~" + text[len(home):] if home and home != "/" and text.startswith(home + os.sep) else text
 
@@ -96,6 +96,79 @@ def check_runtime(report, values, live):
         report.add("ok" if pi else "info", "runtime", f"pi on PATH ({pi})" if pi else "pi is not on PATH; fine if you start it another way")
 
 
+def _inspect_store(report, area, workspace, subject):
+    """Verify under the normal lock, without finishing an interrupted write or erasure."""
+    from somni.store import AMNESIA_READY, SomniMemory
+    memory = SomniMemory(workspace, subject)
+    with memory._locked():
+        if any(os.path.lexists(memory.store / marker) for marker in (".transaction.json", AMNESIA_READY)):
+            report.add("warn", area, f"an interrupted write is pending at {_short(workspace)}",
+                       "open the store in Pi to finish recovery, then run doctor again")
+            return None
+        return memory._load_locked()
+
+
+def check_personal(report, values, cwd, env, session):
+    """A live session supplies its actual destination. Offline, describe both meanings of auto."""
+    from somni.store import PERSONAL_SUBJECT, STORE_DIR, _no_symlink
+
+    setting = values["personal.path"].strip()
+    if "personalPath" in session:
+        path = session["personalPath"]
+        mode = "in this session"
+        if path is None and setting == "auto" and env.get("SOMNI_DAYDREAM") != "1":
+            mode += " (auto enables it only in interactive Pi)"
+    elif env.get("SOMNI_DAYDREAM") == "1" or setting in ("", "none"):
+        path, mode = None, "for daydreams" if env.get("SOMNI_DAYDREAM") == "1" else "by configuration"
+    else:
+        path = "~/.somni" if setting == "auto" else setting
+        mode = "in interactive Pi (off in scripted runs)" if setting == "auto" else "for interactive and scripted Pi"
+    if not path:
+        report.add("info", "personal", f"personal memory is off {mode}. Dreams skip personal changes and keep valid project work.")
+        return
+
+    fix = "set personal.path to a separate writable directory in your own config, or use none to turn it off"
+    if path == "~" or path.startswith("~/"):
+        path = pathlib.Path(env.get("HOME") or os.path.expanduser("~")) / path[2:]
+    workspace = pathlib.Path(os.path.abspath(pathlib.Path(cwd) / path))
+    store = workspace / STORE_DIR
+    destination = _short(workspace, env.get("HOME"))
+    if workspace == pathlib.Path(values["store.path"]):
+        report.add("error", "personal", f"personal.path and store.path both point to {destination}", fix)
+        return
+    if session.get("personal") is False:
+        report.add("error", "personal", f"Pi could not open personal memory at {destination}", fix)
+        return
+    try:
+        _no_symlink(store)
+        if not os.path.lexists(store):
+            parent = workspace
+            while not parent.exists() and parent != parent.parent:
+                parent = parent.parent
+            if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
+                report.add("error", "personal", f"cannot create personal memory at {destination}", fix)
+            else:
+                report.add("info", "personal", f"personal memory is enabled {mode} at {destination}. "
+                           "The first session that uses it creates the store.")
+            return
+        if not store.is_dir():
+            report.add("error", "personal", f"{_short(store)} must be a directory", fix)
+            return
+        memory = _inspect_store(report, "personal", workspace, PERSONAL_SUBJECT)
+        if memory is None:
+            return
+        if memory.state["phase"] != "closed":
+            report.add("error", "personal", f"personal memory at {destination} is open for recording. Dreams cannot save facts there.", fix)
+            return
+        if not os.access(store, os.W_OK | os.X_OK) or any(
+                not os.access(store / name, os.W_OK) for name in ("transcript.jsonl", "notes.jsonl", "dreams.jsonl")):
+            report.add("error", "personal", f"personal memory at {destination} is read-only", fix)
+            return
+        report.add("ok", "personal", f"personal memory is on {mode} at {destination}. Store verified.")
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError):
+        report.add("error", "personal", f"cannot verify {destination} as a personal store. Check its identity, files and permissions.", fix)
+
+
 def check_store(report, values, cwd, session=None):
     """Returns (memory or None, store dir)."""
     workspace = pathlib.Path(values["store.path"])
@@ -108,10 +181,6 @@ def check_store(report, values, cwd, session=None):
         report.add("info", "store", f"no store yet at {_short(workspace)}; the first Pi session creates it")
         return None, store
     _git_check(report, workspace)
-    if (store / ".transaction.json").exists():
-        report.add("warn", "store", "an interrupted write is pending; the next Pi session recovers it",
-                   "start and close one Pi session, then run doctor again")
-        return None, store
     try:
         manifest = json.loads((store / "manifest.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -122,11 +191,12 @@ def check_store(report, values, cwd, session=None):
         report.add("error", "store", f"the store belongs to subject {manifest.get('subject_id')!r}, but store.subject is {subject!r}",
                    f"set store.subject: {manifest.get('subject_id')}, or point store.path at another store")
         return None, store
-    from somni.store import SomniError, SomniMemory
     try:
-        memory = SomniMemory(workspace, subject).load()
+        memory = _inspect_store(report, "store", workspace, subject)
+        if memory is None:
+            return None, store
         status = memory.status()
-    except (SomniError, OSError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         report.add("error", "store", f"the store failed verification: {exc}", "keep a copy before changing anything in it")
         return None, store
     claims = sum(status["active_claims_by_status"].values())
@@ -252,6 +322,7 @@ def run(cwd, env=None, session=None):
     check_config(report, resolved)
     check_runtime(report, values, live=bool(session))
     memory, store = check_store(report, values, cwd, session)
+    check_personal(report, values, cwd, env, session or {})
     check_features(report, values, memory, store, session or {})
     return {"version": _version(), "cwd": str(cwd), "settings": resolved["settings"], "files": resolved["files"],
             "items": report.items, "errors": report.count("error"), "warnings": report.count("warn")}
@@ -267,7 +338,7 @@ def _version():
 def render(result, *, show_all=False):
     marks = {"error": "✗", "warn": "!", "info": "·", "ok": "✓"}
     out = [f"Somni doctor (pi-somni {result['version']})", ""]
-    for area in ("config", "runtime", "store", "features"):
+    for area in ("config", "runtime", "store", "personal", "features"):
         items = [i for i in result["items"] if i["area"] == area]
         if not items:
             continue

@@ -207,7 +207,7 @@ If one project has a special convention, keep that exception in the project and 
 
 If a fact changes, ask for an update to the personal ID. An update keeps the old version as history. A correction
 is for a mistake. A project catching up on older sessions cannot use older evidence alone to replace a newer fact.
-Personal targets and links all need the `p:` prefix. An explicitly personal write fails if personal memory is off.
+Personal targets and links all need the `p:` prefix.
 
 For new personal evidence Somni copies the cited words with the source type, time, and a local reference to the
 original store, record and hash for erasure. A citation without a quote gets a placeholder. Images stay in the
@@ -228,6 +228,16 @@ personal:
 Scripted runs (print, JSON or RPC mode: benchmarks, sub-agents) don't use it unless `personal.path` names a store.
 Daydreams leave it alone; the night dream files into it. To share one whole memory across projects instead, point
 them all at the same `store.path`.
+
+Run `/somni-doctor` to check the current session. It shows whether personal memory is on and verifies the
+destination. Outside Pi, `somni doctor` explains how `auto` behaves in each mode and checks the path without
+creating a store. Use a separate, writable location for personal memory. A path that points to a project store
+is an error.
+
+With personal memory off, a dream saves valid project operations and reports the number of personal operations
+it skipped. A pass with only personal operations records that it reviewed the session and adds no facts.
+Skipped proposals are not queued for later. A direct personal note or reflection still requires personal memory.
+Somni never redirects a personal write into the project.
 
 Several Pi sessions can use one store at once: each records into it, and what you say in any of
 them counts. One of them owns the store and runs its dreams; see

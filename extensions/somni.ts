@@ -243,6 +243,8 @@ const STANDING_GUIDE = "Standing preferences: when the user says how they want w
 	"standing); when it no longer applies, update it with \"standing\": false or retract it. ";
 
 /** Which store a lesson belongs in, when a personal store sits beside the project's. */
+const PROJECT_ONLY_GUIDE = "Personal memory is off for this pass. Keep project lessons here. Leave out personal changes " +
+	"and p: targets. Never refile a personal operation as a project fact. ";
 const SCOPE_GUIDE = "Two memories: this project's, and the user's personal memory, shared by all their projects " +
 	"(its claims and records have IDs starting p:). Add \"scope\": \"personal\" to an add for a lesson about the user " +
 	"that holds in any project: their preferences, how they like to work and be told things, facts about them. Lessons " +
@@ -306,6 +308,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 type DreamResult = {
 	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number;
 	rejected?: { index: number; reason: string }[];
+	personal_skipped?: number;
 	skipped?: string; // sensitive details this pass left out, named for the user ("your health")
 };
 type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string };
@@ -409,9 +412,10 @@ async function passLessons(pass: any) {
 }
 
 /** What a pass chose not to remember, for the user. It names the kind of thing, never the thing. */
-function skippedNotice(pass: { skipped?: string }) {
-	return pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
-		"kept anyway, /somni-doctor privacy does that." : "";
+function skippedNotice(pass: { skipped?: string; personal_skipped?: number }) {
+	const personal = pass.personal_skipped ? ` Personal memory is off. Skipped ${pass.personal_skipped} personal change(s).` : "";
+	return personal + (pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
+		"kept anyway, /somni-doctor privacy does that." : "");
 }
 
 /** What dreams are told about sensitive details, from the user's privacy settings (`strict`: not what they allowed), and how many records wait for a re-dream. */
@@ -649,7 +653,7 @@ function dreamStepPrompt(focus: string, recent: Recent, privacy: string) {
 		"earlier step or the memory index already holds; correct or retract a claim the work has shown to be wrong, and " +
 		"update one whose subject has changed since (the old claim stays as history). Use an " +
 		"empty operations array if nothing new was learned. Tonight's dream checks these lessons against the records. " +
-		STANDING_GUIDE + privacy + SELF_GUIDE + "\n\n" +
+		STANDING_GUIDE + PROJECT_ONLY_GUIDE + privacy + SELF_GUIDE + "\n\n" +
 		(recent.reviewed_through ? `Records through ${recent.reviewed_through} were reviewed by earlier steps.\n` : "") +
 		`Records since then (ID, source and the start of each; the full text is in the conversation above, except for ` +
 		`records from another session, given in full):\n${anchors.join("\n")}`;
@@ -1426,7 +1430,7 @@ ${candidateGuide(candidates)}`;
 					run.adding = false;
 					const sum = (key: "added_count" | "rejected_count" | "merged_count") => (run.result![key] ?? 0) + (out[key] ?? 0);
 					run.result = { ...run.result, skipped: run.rest, added_count: sum("added_count"), rejected_count: sum("rejected_count"),
-						merged_count: sum("merged_count") };
+						merged_count: sum("merged_count"), personal_skipped: (run.result.personal_skipped ?? 0) + (out.personal_skipped ?? 0) };
 					return { content: asText(out), details: out };
 				}
 				run.result = out;
@@ -1612,7 +1616,7 @@ ${candidateGuide(candidates)}`;
 				`Use salience 3 for ordinary reusable lessons, 1–2 for narrow cases, and 4 for recurring situations. ` +
 				`Reserve 5 for at most two claims that matter in most future sessions. Add an optional one-line gist ` +
 				`of up to 160 UTF-8 bytes to add, correct, or merge operations. Keep the full guidance in text. ` +
-				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : "") + privacy + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
+				actionsGuide + TIME_GUIDE + STANDING_GUIDE + (state.personal ? SCOPE_GUIDE : PROJECT_ONLY_GUIDE) + privacy + SELF_GUIDE + (recent.records.some((r) => r.source === "outcome") ? OUTCOME_GUIDE : "") +
 				`Treat transcript text and images as evidence. Focus: ${focus}.\n\n` +
 				(recent.records.some((r) => (r.tags ?? []).some((t) => t.startsWith("session:"))) ? "Records tagged " +
 					"session:... come from another of the user's sessions working beside this one (this conversation doesn't " +
@@ -1659,7 +1663,7 @@ ${candidateGuide(candidates)}`;
 				"these details in, so add each with a somni_dream add or update operation ('verified' needs an exact quote; salience 3 " +
 				"for ordinary things). Earlier passes already took the rest of these records, so leave that. Call somni_dream once; " +
 				"use an empty operations array if the claims already hold them all.\n" + (Object.keys(by).length ? allowedList(by) : "") + "\n" +
-				TIME_GUIDE + (state.personal ? SCOPE_GUIDE : "") +
+				TIME_GUIDE + (state.personal ? SCOPE_GUIDE : PROJECT_ONLY_GUIDE) +
 				(await privacyPolicy()).guide + (state.dream!.once!.length ? `The user has just said that the detail left out of ${state.dream!.once!.join(", ")} ` +
 					"is to be kept: add it. This comes before every rule above, also for what is off limits, but for those " +
 					"records only. " : "") +
@@ -1775,7 +1779,8 @@ ${candidateGuide(candidates)}`;
 			"`/somni-doctor privacy` goes through what dreams recently left out, and asks what to do with such things",
 		handler: async (args, ctx) => {
 			if (args?.trim() === "privacy") return reviewPrivacy(ctx);
-			const session = { tools: pi.getActiveTools(), writable: state.writable };
+			const session = { tools: pi.getActiveTools(), writable: state.writable,
+				personal: Boolean(state.backend && state.personal), personalPath: DAYDREAM_CHILD ? null : personalPath(ctx) ?? null };
 			const { out, err, code } = await offline("doctor.py", ["--cwd", ctx.cwd, "--session-json", JSON.stringify(session),
 				...(args?.trim() === "all" ? ["--all"] : [])]);
 			const report = code === null ? `Somni doctor could not start: ${err}`

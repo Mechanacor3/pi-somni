@@ -108,11 +108,30 @@ class PersonalTest(unittest.TestCase):
 
     def test_personal_scope_never_falls_back_to_the_project(self):
         said, = self.session(self.a, ("ordinary_observation", "USER: I like tabs"))
-        with self.assertRaisesRegex(SomniError, "personal memory is off"):
-            _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
-                {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
-                 "evidence": [{"ref": said}]}]})}, writable=True)
+        op = {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
+              "evidence": [{"ref": said}]}
+        proposal = json.dumps({"schema": 1, "operations": [op, {"op": "promote", "claim_id": "p:n000001", "salience": 4}]})
+        result = _handle_request(self.a, "dream", {"proposal_json": proposal, "check": True}, writable=True)
+        self.assertEqual((result["added_count"], result["rejected_count"], result["personal_skipped"]), (0, 0, 2))
         self.assertEqual(self.a.load().claims, {})
+        self.assertEqual(self.a.dreams[-1]["transcript_count"], 1)
+        self.assertNotIn("Use tabs.", str(self.a.dreams))
+        self.a.set_phase("open")
+        with self.assertRaisesRegex(SomniError, "personal memory is off"):
+            _handle_request(self.a, "note", op, writable=True)
+        self.assertFalse(self.a.load().claims)
+
+    def test_a_daydream_reports_personal_changes_it_cannot_save(self):
+        ref, = self.session(self.a, ("ordinary_observation", "USER: Project release Friday. I like tea."))
+        self.a.set_phase("open")
+        ops = [{"op": "add", "text": "Likes tea", "status": "uncertain", "scope": "personal", "evidence": [{"ref": ref}]},
+               {"op": "add", "text": "Release Friday", "status": "uncertain", "evidence": [{"ref": ref}]}]
+        result = _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})},
+                                 writable=True, personal=self.personal, daydream=1)
+        self.assertEqual((result["personal_skipped"], result["added_count"]), (1, 1))
+        self.assertEqual(self.a.load().claims["n000001"]["text"], "Release Friday")
+        self.assertFalse(self.personal.load().claims)
+        self.assertEqual(self.a.dreams[-1]["personal_skipped"], 1)
 
     def test_scoped_recall_and_literal_ids_when_the_project_has_many_matches(self):
         ref, = self.session(self.a, ("ordinary_observation", "USER: I prefer t000042 examples. Private project details."))

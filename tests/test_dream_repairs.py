@@ -54,10 +54,18 @@ class RepairTest(unittest.TestCase):
     def test_without_a_personal_memory_only_project_scope_is_saved(self):
         op = {**self.add(PLAIN), "scope": "project"}
         _dream_layered(self.m, None, {"schema": 1, "operations": [op]}, partial=True, check=True)
-        for scope in ("personal", "team"):
-            with self.assertRaisesRegex(SomniError, "nothing committed"):
-                _dream_layered(self.m, None, {"schema": 1, "operations": [{**op, "scope": scope}]}, partial=True, check=True)
-        self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 1)
+        with self.assertRaisesRegex(SomniError, "nothing committed"):
+            _dream_layered(self.m, None, {"schema": 1, "operations": [{**op, "scope": "team"}]}, partial=True, check=True)
+        private = {**op, "scope": "personal"}
+        bad = self.add("This sentence does not occur.")
+        proposal = {"schema": 1, "operations": [private, op, bad]}
+        with self.assertRaisesRegex(SomniError, "must occur exactly"):
+            _dream_layered(self.m, None, proposal, partial=True, check=True)
+        self.assertEqual(len(self.m.load().dreams), 1)
+        committed, result = _dream_layered(self.m, None, proposal, partial=True)
+        self.assertEqual(committed["personal_skipped"], 1)
+        self.assertEqual([r["index"] for r in result["rejected"]], [2])
+        self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 2)
 
 
 if __name__ == "__main__":

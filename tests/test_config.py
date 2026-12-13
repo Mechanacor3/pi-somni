@@ -305,6 +305,53 @@ class Doctor(unittest.TestCase):
         self.assertTrue(any("read tool is off" in m for m in self.messages(live, "info")))
         self.assertEqual(live["errors"], 0)
 
+    def test_auto_personal_memory_depends_on_pi_mode_and_doctor_does_not_create_it(self):
+        home = pathlib.Path(self.env["HOME"]) / ".somni"
+        offline = D.render(self.run_doctor())
+        self.assertIn("interactive Pi (off in scripted runs)", offline)
+        self.assertIn("at ~/.somni", offline)
+        self.assertFalse(home.exists())
+        scripted = self.run_doctor(session={"personalPath": None, "personal": False})
+        self.assertIn("personal memory is off in this session", D.render(scripted))
+        self.assertNotIn("at ~/.somni", D.render(scripted))
+        off = self.run_doctor("personal.path: none\n")
+        self.assertEqual((off["errors"], off["warnings"]), (0, 0))
+        self.assertIn("Dreams skip personal changes", D.render(off))
+
+    def test_personal_destination_cannot_be_a_file_or_a_project_store(self):
+        self.env["SOMNI_PERSONAL"] = "unusable"
+        (self.proj / "unusable").write_text("file")
+        self.assertEqual(self.run_doctor()["errors"], 1)
+        project = self.make_store()
+        self.env["SOMNI_PERSONAL"] = str(project.workspace)
+        self.assertIn("both point to", D.render(self.run_doctor()))
+        other = self.root / "other"
+        other.mkdir()
+        SomniMemory.create(other, "pi", "test", "session")
+        self.env["SOMNI_PERSONAL"] = str(other)
+        self.assertIn("cannot verify", D.render(self.run_doctor()))
+        self.env["SOMNI_PERSONAL"] = "none"
+        self.assertEqual(self.run_doctor()["errors"], 0)
+
+    def test_personal_store_is_verified_without_exposing_notes_or_recovering_writes(self):
+        home = self.root / "personal"
+        home.mkdir()
+        memory = SomniMemory.create(home, "personal", "personal", "personal")
+        memory.reflect("2026-01-01", "An unlisted personal detail")
+        self.env["SOMNI_PERSONAL"] = str(home)
+        result = self.run_doctor()
+        self.assertEqual(result["errors"], 0)
+        self.assertIn("Store verified", D.render(result))
+        self.assertNotIn("unlisted", str(result))
+        for name in (".transaction.json", ".amnesia-ready"):
+            marker = memory.store / name
+            marker.write_text("pending")
+            self.assertIn("interrupted write", D.render(self.run_doctor()))
+            self.assertEqual(marker.read_text(), "pending")
+            marker.unlink()
+        (memory.store / "journal.jsonl").write_text("broken")
+        self.assertEqual(self.run_doctor()["errors"], 1)
+
     def test_store_problems(self):
         self.make_store(subject="someone")
         result = self.run_doctor()

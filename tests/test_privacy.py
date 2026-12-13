@@ -341,6 +341,17 @@ class Redreaming(StoreCase):
         self.assertEqual(self.memory.load().skips(), {})
         self.assertEqual(self.request("dream_status")["undreamed"], 1, "the newer message still waits for its dream")
 
+    def test_off_personal_store_does_not_clear_a_privacy_skip_on_redream(self):
+        self.say("I'm allergic to peanuts")
+        self.dream(SKIP)
+        self.at("2026-01-05T09:00:00Z", SOMNI_PRIVACY_KEEP="allergies")
+        result = self.request("dream", through=1, redreamed=["t000001"], proposal_json=json.dumps({"schema": 1, "operations": [
+            {"op": "add", "scope": "personal", "text": "Allergic to peanuts.", "status": "uncertain",
+             "evidence": [{"ref": "t000001"}]}]}))
+        self.assertEqual(result["personal_skipped"], 1)
+        self.assertEqual(self.memory.load().redreamable(), ["t000001"])
+        self.assertFalse(self.memory.claims)
+
     def test_a_record_skipped_again_is_not_offered_again(self):
         self.say("My passport is X123")
         self.dream({**SKIP, "kind": "id"})

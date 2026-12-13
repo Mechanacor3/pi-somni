@@ -113,6 +113,17 @@ class ClaimCheck(unittest.TestCase):
         self.assertNotIn("Current memory n000001", replacing, "the pass already settles it")
         self.assertIn("It replaces, because things changed, the verified memory n000001: The deploy server is called heron.", replacing)
 
+    def test_personal_changes_are_left_out_of_the_check_when_the_store_is_off(self):
+        mine = {**TEA, "scope": "personal"}
+        self.assertEqual(self.request("dream_check", mine, check=True)["n"], 0)
+        ask = self.request("dream_check", mine, MOVED, check=True)
+        self.assertEqual(ask["n"], 1)
+        self.assertNotIn(TEA["text"], ask["prompt"])
+        result = self.request("dream", mine, MOVED, check=True, claim_check=reply((1, "partial")))
+        self.assertEqual((result["added_count"], result["personal_skipped"], result["rejected_count"]), (1, 1, 0))
+        self.assertEqual(self.memory.load().claims["n000001"]["check"]["verdict"], "partial")
+        self.assertEqual(self.memory.claims["n000001"]["status"], "uncertain")
+
     def test_verdicts_reach_the_right_claims_when_some_are_personal(self):
         personal = self.make("personal")
         skip = {"op": "skip", "ref": "t000002", "kind": "health"}

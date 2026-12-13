@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.12.1 (unreleased)
+## 0.13.0 (unreleased)
 
 - **One journal across projects.** List projects in [`journal.projects`](docs/journal.md#one-personal-journal-across-projects)
   and open `/somni-timeline yesterday`. Search a week with `somni journal --days 7 --find launch`.
@@ -11,7 +11,11 @@
   `page:slug`, follow a claim like `n000004` or `p:n000004`, and check the evidence IDs in the result.
   An older project backlog can no longer roll back a newer personal fact with older evidence alone.
 - **Personal evidence.** New imports keep the words cited for a fact and leave unrelated text behind.
-  Existing copies are unchanged. Personal writes now fail when personal memory is off.
+  Existing copies are unchanged.
+- **Personal memory check.** Run `/somni-doctor` to see whether this session uses personal memory and where it
+  lives. `somni doctor` checks the configured destination without creating it. When personal memory is off,
+  dreams report how many personal changes they skipped and save valid project work. Direct personal notes
+  still require a personal store.
 - **Safer merges.** Two forks can write different messages or claims in the same second. Erasing one could
   remove the other on merge. Somni now distinguishes them using the random value it gave each entry when it was
   written. For [older copies](docs/containers.md), check the new list of affected IDs in `somni merge --dry-run`.

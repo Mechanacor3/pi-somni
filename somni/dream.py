@@ -15,7 +15,7 @@ import json
 import os
 
 from .privacy import guide as privacy_guide
-from .store import SomniError
+from .store import SomniError, _dream_layered
 
 DEFAULT_FOCUS = ("durable lessons that would help in future, similar situations: rules the environment "
                  "enforced, required order of steps or tool calls, checks and confirmations that mattered, "
@@ -209,8 +209,10 @@ def dream_pass(memory, records, complete, *, focus=DEFAULT_FOCUS, max_ops=12, re
             proposal = _parse(raw)
             if isinstance(proposal, dict) and isinstance(proposal.get("operations"), list):
                 proposal["operations"] = proposal["operations"][:max_ops]
-            record = memory.dream(proposal, partial=True)
-            trace["attempts"].append({"accepted": record["operation_count"], "rejected": record.get("rejected", [])})
+            record, layers = _dream_layered(memory, None, proposal, partial=True)
+            trace["attempts"].append({"accepted": record["operation_count"],
+                                      "rejected": (layers or record).get("rejected", []),
+                                      **({"personal_skipped": record["personal_skipped"]} if record.get("personal_skipped") else {})})
             trace["dream_seq"] = record["seq"]
             return trace
         except SomniError as exc:

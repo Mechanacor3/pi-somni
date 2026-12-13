@@ -132,7 +132,7 @@ The other side can be a snapshot file or a store directory. What the merge does:
 What a user [erased](privacy.md#erasing-something-for-good) with `somni amnesia` goes in every mode. It is erased here if the
 other side erased it, and the other side's memories that rest on something erased here stay out. The report counts both.
 
-Two copies can assign the same number to different messages or memories in the same second. From 0.12.1, when
+Two copies can assign the same number to different messages or memories in the same second. From 0.13.0, when
 Somni erases an entry written with a random salt, it keeps a one-way identifier derived from that salt alone.
 This lets a merge recognize the original across copies without keeping the salt or a hash of the erased text.
 For entries written before 0.12 and copies already erased or imported by 0.12.0, this identifier may be missing.
