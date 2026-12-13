@@ -244,8 +244,9 @@ const STANDING_GUIDE = "Standing preferences: when the user says how they want w
 	"standing); when it no longer applies, update it with \"standing\": false or retract it. ";
 
 /** Which store a lesson belongs in, when a personal store sits beside the project's. */
-const PROJECT_ONLY_GUIDE = "Keep project lessons, including the user's requirements, preferences and corrections for this work. " +
-	"Personal memory is off. Omit operations that need personal scope or p: targets. ";
+// Mentioning disabled personal storage beside the privacy rules caused ordinary project facts
+// to be skipped. The backend filters personal operations and reports the count after the pass.
+const PROJECT_ONLY_GUIDE = "";
 const DAY_SCOPE_GUIDE = DEFER_PERSONAL
 	? 'For a lasting fact about the user across projects, propose an add with "scope": "personal" and cite the project records. ' +
 	  "Only their IDs are set aside so the night dream can check the evidence and decide what to save. Keep project lessons here. "

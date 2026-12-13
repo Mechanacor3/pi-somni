@@ -814,6 +814,7 @@ class SomniPiEndToEnd(unittest.TestCase):
                      if "Dream step. You are a copy of this session" in "\n".join(text_of(m.get("content")) for m in r["messages"]))
         # The fork carries the session's conversation, system prompt and tools, so its request extends the same prefix.
         users = [text_of(m.get("content")) for m in dream["messages"] if m.get("role") == "user"]
+        self.assertNotIn("Personal memory is off.", "\n".join(users))
         self.assertIn("What is the fee to cancel economy fare 300?", users)
         self.assertEqual(dream["messages"][0], first["messages"][0])
         self.assertEqual([t["function"]["name"] for t in dream.get("tools", [])],
@@ -1426,6 +1427,9 @@ sys.exit(store.main())
         self.assertEqual(code, 0, err)
         self.assertIn("1 added, 0 rejected", out)
         self.assertIn("Personal memory is off. Skipped 1 personal change", out)
+        prompt = next(text_of(m.get("content")) for r in self.upstream.requests for m in r["messages"]
+                      if text_of(m.get("content")).startswith("Dream pass."))
+        self.assertNotIn("Personal memory is off.", prompt)
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Check for updates."])
         self.assertEqual(len(memory.dreams), 1)
