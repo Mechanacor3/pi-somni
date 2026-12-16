@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.13.0 (unreleased)
+## 0.13.0 (2026-12-16)
 
 - **One journal across projects.** List projects in [`journal.projects`](docs/journal.md#one-personal-journal-across-projects)
   and open `/somni-timeline yesterday`. Search a week with `somni journal --days 7 --find launch`.
