@@ -51,21 +51,23 @@ class RepairTest(unittest.TestCase):
         self.m.dream({"schema": 1, "operations": [good, bad]}, partial=True)  # the last attempt keeps what is valid
         self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 1)
 
-    def test_without_a_personal_memory_only_project_scope_is_saved(self):
+    def test_without_a_personal_memory_personal_facts_are_kept_in_the_project(self):
         op = {**self.add(PLAIN), "scope": "project"}
         _dream_layered(self.m, None, {"schema": 1, "operations": [op]}, partial=True, check=True)
         with self.assertRaisesRegex(SomniError, "nothing committed"):
             _dream_layered(self.m, None, {"schema": 1, "operations": [{**op, "scope": "team"}]}, partial=True, check=True)
-        private = {**op, "scope": "personal"}
+        private = {**op, "scope": "personal", "text": "The user wants on-call approval for staging hotfixes."}
         bad = self.add("This sentence does not occur.")
         proposal = {"schema": 1, "operations": [private, op, bad]}
         with self.assertRaisesRegex(SomniError, "must occur exactly"):
             _dream_layered(self.m, None, proposal, partial=True, check=True)
         self.assertEqual(len(self.m.load().dreams), 1)
-        committed, result = _dream_layered(self.m, None, proposal, partial=True)
-        self.assertEqual(committed["personal_skipped"], 1)
-        self.assertEqual([r["index"] for r in result["rejected"]], [2])
-        self.assertEqual(len(SomniMemory(self.ws, "s").load().claims), 2)
+        committed, _ = _dream_layered(self.m, None, proposal, partial=True)
+        self.assertNotIn("personal_skipped", committed)
+        self.assertEqual([r["index"] for r in committed["rejected"]], [2])
+        claims = SomniMemory(self.ws, "s").load().claims
+        self.assertEqual(len(claims), 3)
+        self.assertIn(private["text"], [c["text"] for c in claims.values()])
 
 
 if __name__ == "__main__":

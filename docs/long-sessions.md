@@ -22,7 +22,7 @@ records for the next night dream. The worker has no personal store access. It sa
 project pass. The next `/somni-dream` with personal memory enabled reviews those records within the normal record
 budget, even if they have fallen outside the latest window. It checks the evidence and privacy settings before
 saving a fact. A failed pass leaves the sources pending. Erased and forgotten records are excluded. With personal
-memory off, daydreams leave personal changes out and keep project work as usual.
+memory off, daydreams keep facts about the user in the project memory, like nights.
 
 **Quitting between daydreams.** With `every_turns: 10`, quitting after the eighth turn leaves eight turns that no
 daydream has reviewed. They are already in the store, since every turn is recorded as it happens; what they taught

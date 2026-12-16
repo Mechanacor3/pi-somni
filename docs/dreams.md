@@ -10,10 +10,9 @@ in the pass record. This includes an unknown scope or a project change targeting
 A quote of formatted tool output (a file read's line numbers, markdown emphasis, wrapped lines,
 curly quotes) still matches when it appears once in its record, and is kept as the record spells it.
 
-With personal memory off, dreams and daydreams use the usual project privacy rules.
-Somni filters out proposed personal changes when it applies the pass and reports how many
-it skipped. Project facts mentioned in passing, such as a team's wiki name, remain eligible
-for project memory.
+With personal memory off, dreams and daydreams use the usual project privacy rules. A fact
+the dream marks as personal is kept in the project memory, the only one there is. Changes to
+personal claims (`p:` IDs) can't be applied there; Somni skips them and reports how many.
 
 A pass takes up to 128 operations. It adds, corrects, updates, retracts, merges or promotes claims, and is bound to the
 transcript head it reviewed. A correction says a claim was wrong; an update says the world changed since it was true,

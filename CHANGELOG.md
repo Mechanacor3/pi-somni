@@ -14,8 +14,8 @@
   Existing copies are unchanged.
 - **Personal memory check.** Run `/somni-doctor` to see whether this session uses personal memory and where it
   lives. `somni doctor` checks the configured destination without creating it. When personal memory is off,
-  dreams report how many personal changes they skipped and save valid project work. Direct personal notes
-  still require a personal store.
+  dreams keep facts about the user in the project memory, as in 0.12, and report how many changes to
+  personal (`p:`) claims they skipped. Direct personal notes still require a personal store.
 - **Long sessions.** When personal memory is on, daydreams can set aside source IDs for a later night to
   check, even after the conversation moves on. On the final attempt, a bad scope no longer blocks other
   valid changes in the pass.

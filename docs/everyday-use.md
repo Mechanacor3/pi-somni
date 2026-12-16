@@ -234,10 +234,10 @@ destination. Outside Pi, `somni doctor` explains how `auto` behaves in each mode
 creating a store. Use a separate, writable location for personal memory. A path that points to a project store
 is an error.
 
-With personal memory off, a dream saves valid project operations and reports the number of personal operations
-it skipped. A pass with only personal operations records that it reviewed the session and adds no facts.
-Skipped proposals are not queued for later. A direct personal note or reflection still requires personal memory.
-Somni never redirects a personal write into the project.
+With personal memory off, there is only the project memory, so a dream keeps the facts about you it marks as
+personal there, as 0.12 did, under the usual privacy rules. Changes to personal claims (`p:` IDs) can't be applied
+and are skipped; the pass reports how many. A direct personal note or reflection still requires personal memory:
+Somni doesn't redirect something you asked to save personally.
 
 Several Pi sessions can use one store at once: each records into it, and what you say in any of
 them counts. One of them owns the store and runs its dreams; see

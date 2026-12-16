@@ -4116,11 +4116,13 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                 both.load()
             passed = memory.__dict__.setdefault("_checks_passed", set())
             # Leave gaps so verdicts keep their original operation indexes. Never ask about an unsavable personal fact.
-            candidates = operations if both is not None else [None if _is_personal(op) else op for op in operations]
+            refile = both is None and not (daydream is not None and args.get("defer_personal") is True)
+            candidates = operations if both is not None else [None if _is_personal(op) and not (refile and _refiles(op)) else op
+                                                              for op in operations]
             asked = _claim_question(memory, both, candidates, passed)
             if method == "dream_check":
                 if asked["numbers"]:  # don't spend a model call on a pass that will be refused anyway
-                    mine = [op for op in operations if not _is_personal(op)]
+                    mine = [op for op in operations if not _is_personal(op) or (refile and _refiles(op))]
                     memory.dream({**parsed, "operations": [{k: v for k, v in op.items() if k != "scope"} if isinstance(op, dict) else op
                                                            for op in mine]}, partial=True, check=args.get("check") is True,
                                  allow_empty=True, viewed_images=viewed, actions=options, dry=True,
@@ -4651,6 +4653,15 @@ def _is_personal(op):
     return op.get("scope") == "personal" or any(isinstance(t, str) and t.startswith(PERSONAL) for t in targets)
 
 
+def _refiles(op):
+    """A personal fact that a session without personal memory keeps in the project instead, as 0.12 did: scope
+    "personal" and no p: target. Changes to p: claims can't be applied there and are skipped."""
+    if not isinstance(op, dict) or op.get("scope") != "personal":
+        return False
+    targets = [op.get("claim_id"), *(op["claim_ids"] if isinstance(op.get("claim_ids"), list) else [])]
+    return not any(isinstance(t, str) and t.startswith(PERSONAL) for t in targets)
+
+
 def _claim_question(memory, personal, operations, passed):
     """What the claim check asks about these operations. The trace graph is built once per store, and only when needed."""
     T, graphs = _trace_module(), {}
@@ -4774,13 +4785,15 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, defer_persona
     if (not isinstance(operations, list) or len(operations) > MAX_DREAM_OPERATIONS
             or parsed.get("schema") != SCHEMA or set(parsed) != {"schema", "operations"}):
         return memory.dream(parsed, **options), None
+    # Without personal memory (and no parent night to hand them to), personal facts are kept in the project.
+    refile = personal is None and project_pass and not defer_personal
     project_ops, personal_ops = [], []
     for index, op in enumerate(operations):
         if not isinstance(op, dict):
             project_ops.append((index, op))
             continue
-        mine = _is_personal(op)
-        if op.get("scope") not in (None, "personal", "project") or (mine and op.get("scope") == "project"):
+        mine = _is_personal(op) and not (refile and _refiles(op))
+        if op.get("scope") not in (None, "personal", "project") or (_is_personal(op) and op.get("scope") == "project"):
             # Reject in the ordinary simulation so a final partial attempt can still save its valid neighbours.
             project_ops.append((index, op))
             continue

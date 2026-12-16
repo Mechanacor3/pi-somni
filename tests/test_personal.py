@@ -106,32 +106,31 @@ class PersonalTest(unittest.TestCase):
                                 personal=self.personal)
         self.assertEqual([r["id"] for r in found], ["p:t000001"])
 
-    def test_personal_scope_never_falls_back_to_the_project(self):
+    def test_without_personal_memory_personal_facts_stay_in_the_project(self):
         said, = self.session(self.a, ("ordinary_observation", "USER: I like tabs"))
         op = {"op": "add", "text": "Use tabs.", "status": "uncertain", "salience": 3, "scope": "personal",
               "evidence": [{"ref": said}]}
         proposal = json.dumps({"schema": 1, "operations": [op, {"op": "promote", "claim_id": "p:n000001", "salience": 4}]})
         result = _handle_request(self.a, "dream", {"proposal_json": proposal, "check": True}, writable=True)
-        self.assertEqual((result["added_count"], result["rejected_count"], result["personal_skipped"]), (0, 0, 2))
-        self.assertEqual(self.a.load().claims, {})
+        # The fact is kept here, as in 0.12; a change to a p: claim can't be, and is counted.
+        self.assertEqual((result["added_count"], result["rejected_count"], result["personal_skipped"]), (1, 0, 1))
+        self.assertEqual([c["text"] for c in self.a.load().claims.values()], ["Use tabs."])
         self.assertEqual(self.a.dreams[-1]["transcript_count"], 1)
-        self.assertNotIn("Use tabs.", str(self.a.dreams))
         self.a.set_phase("open")
         with self.assertRaisesRegex(SomniError, "personal memory is off"):
             _handle_request(self.a, "note", op, writable=True)
-        self.assertFalse(self.a.load().claims)
+        self.assertEqual(len(self.a.load().claims), 1)  # a direct personal note still needs the store
 
-    def test_a_daydream_reports_personal_changes_it_cannot_save(self):
+    def test_a_daydream_without_personal_memory_keeps_personal_facts_in_the_project(self):
         ref, = self.session(self.a, ("ordinary_observation", "USER: Project release Friday. I like tea."))
         self.a.set_phase("open")
         ops = [{"op": "add", "text": "Likes tea", "status": "uncertain", "scope": "personal", "evidence": [{"ref": ref}]},
                {"op": "add", "text": "Release Friday", "status": "uncertain", "evidence": [{"ref": ref}]}]
         result = _handle_request(self.a, "dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})},
                                  writable=True, personal=self.personal, daydream=1)
-        self.assertEqual((result["personal_skipped"], result["added_count"]), (1, 1))
-        self.assertEqual(self.a.load().claims["n000001"]["text"], "Release Friday")
+        self.assertEqual((result.get("personal_skipped", 0), result["added_count"]), (0, 2))
+        self.assertEqual(sorted(c["text"] for c in self.a.load().claims.values()), ["Likes tea", "Release Friday"])
         self.assertFalse(self.personal.load().claims)
-        self.assertEqual(self.a.dreams[-1]["personal_skipped"], 1)
 
     def test_bad_scopes_reject_only_their_operations_on_the_final_attempt(self):
         ref, = self.session(self.a, ("ordinary_observation", "USER: Ship on Fridays. I like tea."))
@@ -151,7 +150,7 @@ class PersonalTest(unittest.TestCase):
         self.assertEqual(self.a.load().claims["n000001"]["text"], "Ship on Fridays")
         self.assertEqual(self.personal.load().claims["n000001"]["text"], "Likes tea")
         result = _handle_request(self.a, "dream", {"proposal_json": proposal}, writable=True)
-        self.assertEqual((result["added_count"], result["personal_skipped"]), (1, 1))
+        self.assertEqual((result["added_count"], result.get("personal_skipped", 0)), (2, 0))
         self.assertEqual([r["index"] for r in result["rejected"]], [0, 3])
 
     def test_a_night_reviews_deferred_sources_in_bounds_before_continuing_the_backlog(self):
