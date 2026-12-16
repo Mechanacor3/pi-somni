@@ -71,6 +71,15 @@ Add `--personal` for personal memory, or `--store DIR` for another store.
 - A store copied or merged without its archive is fine: the next sync drops rows for records the store no longer holds and
   adds what's missing.
 
+## Known limitations
+
+- **Details mislabelled as private are lost.** Keen Mind never keeps what a dream left out for privacy, and dreams
+  sometimes treat ordinary details that way (in testing: a server hostname, a vendor case number, an amount). Once old,
+  those messages are erased and can't be read again. If you see "left out for privacy" on something that wasn't, allow it
+  with [`privacy.keep`](privacy.md) or `/somni-redream` before it's erased.
+- **Forgetting can come late.** After a very busy day (more than 120 messages) Somni catches up on the backlog first and
+  forgets nothing that night. Until a record is forgotten, `somni_exact` simply returns it from the store.
+
 ## When to use it
 
 Turn it on if you often ask "what was that exact …" about weeks-old work, or if you keep reference details in conversation

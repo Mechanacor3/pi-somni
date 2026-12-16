@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.14.0 (unreleased)
+## 0.14.0 (2026-12-16)
 
 - **[Keen Mind](docs/keen-mind.md): exact recall, off by default.** Turn on `keen_mind.enabled` in your own config and
   Somni keeps the original words of records in `keen-mind/archive.sqlite` beside the store. Somni still forgets as before;
@@ -9,6 +9,19 @@
   them out for privacy. `somni amnesia` erases from the archive in the same command. `keen_mind.keep_days` drops old
   originals. `somni keen sync | stats | get | search | erase` from a shell; `/somni-doctor` reports the archive, and one left
   over after you turn it off.
+- **How it did.** In a test where eight exact details (a URL, a version pin, a commit, the precise wording of a request and the
+  like) were said once and Somni had forgotten them six weeks later, the agent gave back 29 of 32 with Keen Mind on and 5 of
+  32 with it off, on the same work. Ordinary work questions were unaffected (298 and 299 of 300).
+- **Known limitations** (to be worked on in a 0.14.x):
+  - *Details mislabelled as private are lost.* Keen Mind never keeps a message that a dream left out for privacy. Dreams
+    sometimes leave out ordinary details as if they were private: in testing, a server hostname, a vendor case number and
+    an amount, as well as a passcode. Once old, those messages are erased and Keen Mind can't bring them back. Every miss
+    with Keen Mind on in that test was one of these. `privacy.keep` or `/somni-redream` lets such details in.
+  - *Not every message is forgotten on time.* After a day of more than 120 messages, the next night works through the
+    backlog and forgets nothing until it has caught up. A message that memories quote heavily is kept whole.
+  - *One bad quote can cost a night* (Somni, found while testing this release). A night whose only change is a correction
+    that misquotes its evidence commits nothing after three tries, so that night's forgetting and lessons wait for the
+    next one. It happened in 2 of the 12 runs of that test, both with Keen Mind off.
 
 ## 0.13.0 (2026-12-16)
 
