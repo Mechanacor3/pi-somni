@@ -1,5 +1,15 @@
 # Release notes
 
+## 0.14.0 (unreleased)
+
+- **[Keen Mind](docs/keen-mind.md): exact recall, off by default.** Turn on `keen_mind.enabled` in your own config and
+  Somni keeps the original words of records in `keen-mind/archive.sqlite` beside the store. Somni still forgets as before;
+  the agent's new `somni_exact` tool reads a forgotten record again by ID (`t000123`, with records around it) or searches
+  the originals, ranked. Records join once a night dream has reviewed them, masked as stored, and never while dreams leave
+  them out for privacy. `somni amnesia` erases from the archive in the same command. `keen_mind.keep_days` drops old
+  originals. `somni keen sync | stats | get | search | erase` from a shell; `/somni-doctor` reports the archive, and one left
+  over after you turn it off.
+
 ## 0.13.0 (2026-12-16)
 
 - **One journal across projects.** List projects in [`journal.projects`](docs/journal.md#one-personal-journal-across-projects)

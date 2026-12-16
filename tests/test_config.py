@@ -232,11 +232,11 @@ class SchemaCoverage(unittest.TestCase):
             match = re.fullmatch(r"  # ([a-z_]+): (.*?)(\s+# default: .*)?", line)
             if match and match.group(2):
                 lines.append(f"  {match.group(1)}: {match.group(2)}")
-            elif re.fullmatch(r"[a-z]+:", line):
-                if lines and re.fullmatch(r"[a-z]+:", lines[-1]):
+            elif re.fullmatch(r"[a-z_]+:", line):
+                if lines and re.fullmatch(r"[a-z_]+:", lines[-1]):
                     lines.pop()  # a section whose settings all default to empty
                 lines.append(line)
-        if lines and re.fullmatch(r"[a-z]+:", lines[-1]):
+        if lines and re.fullmatch(r"[a-z_]+:", lines[-1]):
             lines.pop()
         with tempfile.TemporaryDirectory() as tmp:
             conf = pathlib.Path(tmp) / "all.conf"

@@ -15,7 +15,8 @@ export const faultOf = (error: unknown) => (error instanceof BackendError ? erro
 /** The settings the store itself reads. The backend gets these and nothing else from Pi's environment. */
 const STORE_ENV = ["TZ", "SOMNI_LINK_STYLE", "SOMNI_NOW", "SOMNI_FORGET_AFTER_DAYS", "SOMNI_MEMORY_DECAY", "SOMNI_DREAM_RECORDS", "SOMNI_RUN_LABEL",
 	"SOMNI_EMBEDDINGS_URL", "SOMNI_EMBEDDINGS_MODEL", "SOMNI_EMBEDDINGS_QUERY_PREFIX", "SOMNI_EMBEDDINGS_CACHE",
-	"SOMNI_TRACE_SHOWN", "SOMNI_PRIVACY_KEEP", "SOMNI_PRIVACY_NEVER", "SOMNI_PRIVACY_SECRETS"];
+	"SOMNI_TRACE_SHOWN", "SOMNI_PRIVACY_KEEP", "SOMNI_PRIVACY_NEVER", "SOMNI_PRIVACY_SECRETS",
+	"SOMNI_KEEN_MIND", "SOMNI_KEEN_MIND_KEEP_DAYS"];
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
 
 export class Backend {

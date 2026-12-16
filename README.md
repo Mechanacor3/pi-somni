@@ -101,6 +101,8 @@ worth a note. `somni-action-words` covers action words. Pi lists a skill only wh
 - **[Memory over time](docs/memory-over-time.md).** Dated records; a fact that changed is kept as history (`update`)
   rather than treated as a mistake; claims fade from fresh to faint unless they are used; and after a month, old raw
   transcript keeps only a stub with its cited quotes.
+- **[Keen Mind](docs/keen-mind.md)** (off by default). Keeps the original words of records beside the store, so the
+  agent can read a forgotten record again in full: the exact URL, number or wording. `somni amnesia` erases from it too.
 - **[Personal memory](docs/everyday-use.md#your-personal-memory-across-projects).** Lessons about you go to `~/.somni`
   and follow you into every project; lessons about the project stay in it.
 - **[Standing preferences](docs/everyday-use.md#preferences-that-always-apply).** Say once how you like work done ("I

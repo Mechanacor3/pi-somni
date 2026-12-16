@@ -139,6 +139,12 @@ SETTINGS = (
     Setting("search.embeddings_cache", "SOMNI_EMBEDDINGS_CACHE", "path", None,
             "The SQLite file holding vectors, outside the store's hash chain; copies of a store can share one",
             default_text="embeddings.sqlite beside the store"),
+    Setting("keen_mind.enabled", "SOMNI_KEEN_MIND", "bool", False,
+            "Keen Mind: keep the original words of records beside the store, so a forgotten record can be read again in full "
+            "(`somni_exact`). Off by default; only your own file or environment can turn it on. See [Keen Mind](keen-mind.md)",
+            own=True),
+    Setting("keen_mind.keep_days", "SOMNI_KEEN_MIND_KEEP_DAYS", "int", 0,
+            "Days Keen Mind keeps an original. 0 keeps it until you erase it with `somni amnesia`", 0, 36500),
     Setting("merge.forgetting", "SOMNI_MERGE_FORGETTING", "enum", "wins",
             "What `somni merge` does with a shared record one side forgot. `wins` forgets it here too; `conflict` stops "
             "the merge and lists them; `keep` takes the whole text back from the side that still has it",

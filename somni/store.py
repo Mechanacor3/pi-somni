@@ -4133,6 +4133,9 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             passed.update(C.key(operations[i]) for i, v in checks.items() if v["verdict"] == "full")
             checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
                            if i not in checks and isinstance(op, dict) and C.key(op) in passed})
+        night = method == "dream" and daydream is None and not args.get("wiki_only")
+        if night:
+            _keen_sync(memory, personal)  # before tonight's forgetting can turn a record into a stub
         dream, layered = _dream_layered(memory, both, parsed, partial=True, **({"checks": checks} if checks else {}),
                                         check=args.get("check") is True,
                                         allow_empty=True, viewed_images=viewed, actions=options,
@@ -4147,6 +4150,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         **({"backlog": True} if through is not None else {}))
         memory.clear_dream_cache()
         memory.__dict__.pop("_checks_passed", None)
+        if night:
+            _keen_sync(memory, personal)  # tonight's privacy verdicts: what may join, and what must leave
         summary = {**dream, **_dream_summary(dream)}
         if layered:
             mine = layered["personal"]
@@ -4166,6 +4171,10 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                 raise MemoryError("personal memory is off in this session")
             return [_personal_record(r) for r in personal.load().search(query.strip()[len(PERSONAL):], args["limit"])]
         return memory.load().search(query, args["limit"])
+    elif method == "keen_sync" and writable and daydream is None:
+        return _keen_sync(memory, personal, strict=True)
+    elif method == "keen_exact":
+        return _keen_exact(memory, personal, args)
     elif method == "claims":
         return memory.load().claims_by_id(args.get("ids", []))
     elif method == "unchecked_claims":
@@ -4644,6 +4653,54 @@ def _strip_personal(value):
     if isinstance(value, list):
         return [_strip_personal(item) for item in value]
     return value
+
+
+def _keen_module():
+    _action_module()  # puts the package on sys.path
+    from somni import keen
+    return keen
+
+
+def _keen_sync(memory, personal, strict=False):
+    """Keen Mind's archive (somni/keen.py) catches up with the project's store and the personal one. Off unless enabled.
+    Around a dream it never fails the dream (``strict`` False): the next sync catches up."""
+    K = _keen_module()
+    if not K.enabled():
+        return None
+    keep = int(_env_number("SOMNI_KEEN_MIND_KEEP_DAYS", 0, 0, 36500))
+    out = {}
+    for name, store in (("project", memory), ("personal", personal)):
+        if store is None:
+            continue
+        try:
+            out[name] = K.sync(store, keep_days=keep)
+        except Exception as exc:  # noqa: BLE001 - an archive problem mustn't cost a night's dream
+            if strict:
+                raise
+            out[name] = {"error": str(exc)[:300]}
+    return out
+
+
+def _keen_exact(memory, personal, args):
+    """``somni_exact``: a record's original words (``ref``, ``around``), or a ranked search of the originals (``query``)."""
+    K = _keen_module()
+    if not K.enabled():
+        raise MemoryError("Keen Mind is off (keen_mind.enabled)")
+    ref = args.get("ref")
+    if isinstance(ref, str) and ref.strip():
+        ref = ref.strip()
+        if ref.startswith(PERSONAL):
+            if personal is None:
+                raise MemoryError("personal memory is off in this session")
+            return [{**r, "id": PERSONAL + r["id"]} for r in K.get(personal, ref[len(PERSONAL):], int(args.get("around") or 0))]
+        return K.get(memory, ref, int(args.get("around") or 0))
+    query, limit = args.get("query"), int(args.get("limit") or 8)
+    filters = {key: args.get(key) for key in ("since", "until", "source") if isinstance(args.get(key), str) and args.get(key)}
+    hits = K.search(memory, query, limit, **filters) if args.get("scope") != "personal" else []
+    if personal is not None and args.get("scope") != "project":
+        mine = [{**r, "id": PERSONAL + r["id"]} for r in K.search(personal, query, limit, **filters)]
+        hits = [hit for pair in zip(hits, mine) for hit in pair] + hits[len(mine):] + mine[len(hits):]  # both rankings, taking turns
+    return hits[:limit]
 
 
 def _is_personal(op):

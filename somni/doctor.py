@@ -314,6 +314,49 @@ def check_features(report, values, memory, store, session):
                        f"{values['wiki.link_style']} at the next dream or wiki pass")
 
 
+def check_keen(report, values, memory, workspace):
+    """Keen Mind: say what the archive holds when it's on, and that one is left over when it's off."""
+    from somni import keen as K
+    path = K.archive_path(workspace)
+    on = values["keen_mind.enabled"]
+    if not path.exists():
+        if on:
+            report.add("info", "keen", "Keen Mind is on; the archive starts at the next sync (session start or night dream)")
+        return
+    if path.stat().st_mode & 0o077:
+        report.add("warn", "keen", f"{_short(path)} can be read by other users; it holds the original words of records",
+                   f"chmod 600 {_short(path)}")
+    _git_ignored(report, workspace, K.DIR)
+    if not on:
+        report.add("info", "keen", f"Keen Mind is off, but {_short(path)} still holds original words of records",
+                   "`somni keen erase` deletes it, or turn keen_mind.enabled back on")
+        return
+    if memory is None:
+        return
+    try:
+        stats = K.stats(memory)
+    except Exception as exc:  # a damaged archive must not stop the report
+        report.add("error", "keen", f"cannot read {_short(path)}: {exc}", "`somni keen erase` deletes it; the next sync rebuilds it")
+        return
+    days = values["keen_mind.keep_days"]
+    kept = f"for {days} days" if days else "until you erase them with `somni amnesia`"
+    report.add("ok", "keen", f"Keen Mind on: {stats['held']} original(s) kept {kept}, {stats['forgotten_held']} of them forgotten "
+               f"by Somni; {stats['bytes'] // 1024} KiB" + (f"; {stats['waiting']} wait for the next sync" if stats["waiting"] else ""))
+
+
+def _git_ignored(report, workspace, name):
+    git = shutil.which("git")
+    if not git:
+        return
+    inside = subprocess.run([git, "-C", str(workspace), "rev-parse", "--is-inside-work-tree"],
+                            capture_output=True, text=True, timeout=20)
+    if inside.returncode or inside.stdout.strip() != "true":
+        return
+    if subprocess.run([git, "-C", str(workspace), "check-ignore", "-q", name], capture_output=True, timeout=20).returncode == 1:
+        report.add("warn", "keen", f"{_short(workspace)}/{name} is inside a Git repository and not ignored",
+                   f"add {_short(workspace)}/{name}/ to .gitignore")
+
+
 def run(cwd, env=None, session=None):
     env = dict(os.environ if env is None else env)
     report = Report()
@@ -324,6 +367,7 @@ def run(cwd, env=None, session=None):
     memory, store = check_store(report, values, cwd, session)
     check_personal(report, values, cwd, env, session or {})
     check_features(report, values, memory, store, session or {})
+    check_keen(report, values, memory, store.parent)
     return {"version": _version(), "cwd": str(cwd), "settings": resolved["settings"], "files": resolved["files"],
             "items": report.items, "errors": report.count("error"), "warnings": report.count("warn")}
 

@@ -1415,6 +1415,29 @@ sys.exit(store.main())
         self.assertEqual(code, 0, err)
         self.assertEqual(out.splitlines()[-1], "Somni dream d000001: 0 added, 0 rejected, 0 merged.")
 
+    def test_keen_mind_is_off_by_default_and_reads_back_a_record_when_on(self):
+        self.pi.prompt("Anything new? The staging bucket is s3://stage-77.")
+        self.pi.close()
+        self.assertNotIn("somni_exact", {t["function"]["name"] for t in self.upstream.requests[0].get("tools", [])})
+        keen = {"SOMNI_KEEN_MIND": "1"}
+        self.upstream.script = plan_script({"Dream pass.": [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {"op": "add", "status": "uncertain", "text": "Check for updates.", "evidence": [{"ref": "t000001"}]}]})})]]})
+        code, out, err = PiSession("extensions/somni.ts", self.work, self.upstream.port, mode="text",
+                                   prompt="/somni-dream", env=keen).finish()
+        self.assertEqual(code, 0, err)
+        archive = self.work / ".pi" / "somni" / "keen-mind" / "archive.sqlite"
+        self.assertTrue(archive.exists(), "the night synced the archive")
+        before = len(self.upstream.requests)
+        self.upstream.script = plan_script({"Which bucket": [[("somni_exact", {"query": "staging bucket"})], []]})
+        code, out, err = PiSession("extensions/somni.ts", self.work, self.upstream.port, mode="text",
+                                   prompt="Which bucket was it?", env=keen).finish()
+        self.assertEqual(code, 0, err)
+        asked = self.upstream.requests[before]
+        self.assertIn("somni_exact", {t["function"]["name"] for t in asked.get("tools", [])})
+        results = [text_of(m.get("content")) for r in self.upstream.requests[before:] for m in r["messages"]
+                   if m.get("role") == "tool"]
+        self.assertTrue(any("s3://stage-77" in text for text in results), results)
+
     def test_print_dream_keeps_personal_facts_in_the_project_when_personal_memory_is_off(self):
         self.pi.prompt("Anything new?")
         self.pi.close()

@@ -470,6 +470,7 @@ def erase(memory, nodes, *, moved=None):
             # us their keys. Recovery then needs neither a copy of the text nor a hash of it.
             if gone:
                 _drop_search(memory, gone)
+                _drop_exact(memory, gone)
             os.rename(stage, memory.store / S.AMNESIA_READY)
         except BaseException:
             shutil.rmtree(stage, ignore_errors=True)
@@ -494,6 +495,12 @@ def _drop_search(memory, gone):
     else:  # a cache from when search by meaning was on: it can be built again
         for suffix in ("", "-wal", "-shm"):
             pathlib.Path(f"{memory.workspace}/embeddings.sqlite{suffix}").unlink(missing_ok=True)
+
+
+def _drop_exact(memory, gone):
+    """Keen Mind's archive of original words (somni/keen.py) loses these records too, before the rewrite commits."""
+    from somni import keen as K
+    K.forget_entries(memory.workspace, [_S()._entry_identity(record) for record in gone])
 
 
 def erase_layers(memory, personal, nodes):

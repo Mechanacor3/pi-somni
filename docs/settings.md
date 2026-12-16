@@ -75,6 +75,8 @@ It changes nothing. A store with an interrupted write is reported, not repaired;
 | `search.embeddings_model` | `SOMNI_EMBEDDINGS_MODEL` | `` | The model name sent to that endpoint |
 | `search.embeddings_query_prefix` | `SOMNI_EMBEDDINGS_QUERY_PREFIX` | `` | Text put before each search query, for models trained with one (bge: `Represent this sentence for searching relevant passages: `) |
 | `search.embeddings_cache` | `SOMNI_EMBEDDINGS_CACHE` | embeddings.sqlite beside the store | The SQLite file holding vectors, outside the store's hash chain; copies of a store can share one |
+| `keen_mind.enabled` | `SOMNI_KEEN_MIND` | off | Keen Mind: keep the original words of records beside the store, so a forgotten record can be read again in full (`somni_exact`). Off by default; only your own file or environment can turn it on. See [Keen Mind](keen-mind.md). Your own file only |
+| `keen_mind.keep_days` | `SOMNI_KEEN_MIND_KEEP_DAYS` | `0` | Days Keen Mind keeps an original. 0 keeps it until you erase it with `somni amnesia` (0–36500) |
 | `merge.forgetting` | `SOMNI_MERGE_FORGETTING` | `wins` | What `somni merge` does with a shared record one side forgot. `wins` forgets it here too; `conflict` stops the merge and lists them; `keep` takes the whole text back from the side that still has it |
 | `wiki.link_style` | `SOMNI_LINK_STYLE` | `markdown` | Vault links: `markdown` (relative `[Title](path.md)`) or `wikilink` (Obsidian `[[slug\|Title]]`) |
 | `wiki.page_guide` | `SOMNI_PAGE_GUIDE` | practical playbook guidance | Replaces the default wiki-writing guidance |

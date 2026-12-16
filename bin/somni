@@ -17,6 +17,8 @@
                                                 read named project journals or append a personal reflection
     somni trace ID [ID ...] [--affected] [--width cited|likely|possible] [--json] [--personal | --store DIR] [--cwd DIR]
                                                 what a memory rests on, or (--affected) everything built on a record
+    somni keen sync|stats|get ID [--around N]|search QUERY [--since DAY] [--until DAY]|erase [--personal | --store DIR] [--cwd DIR]
+                                                Keen Mind: the original words of forgotten records (see docs/keen-mind.md)
     somni amnesia [WORDS | ID ...] [--since DAY] [--until DAY] [--cwd DIR]
                                                 erase something from memory for good; asks you what goes (a terminal only)
     somni config template                       print a commented config file with every setting
@@ -271,6 +273,56 @@ def amnesia_command(argv):
             lease.close()
 
 
+def keen_command(argv):
+    import argparse
+    import json
+    import os
+    from somni import keen as K
+    from somni import store as S
+    ap = argparse.ArgumentParser(prog="somni keen", description="Keen Mind: the original words of records, kept beside the "
+                                 "store so a forgotten one can be read again. sync brings the archive up to date.")
+    ap.add_argument("action", choices=("sync", "stats", "get", "search", "erase"))
+    ap.add_argument("value", nargs="?", help="a record ID (get) or words to search for (search)")
+    ap.add_argument("--around", type=int, default=0, help="get: records either side (0-5)")
+    ap.add_argument("--since"); ap.add_argument("--until"); ap.add_argument("--limit", type=int, default=10)
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--cwd", default=os.getcwd(), help="the directory Pi starts in, which decides the store (default: here)")
+    ap.add_argument("--personal", action="store_true", help="the personal store (~/.somni)")
+    ap.add_argument("--store", help="the store directory (holding somni-v1/)")
+    ap.add_argument("--subject", help="the store's subject, when --store names a store with another subject")
+    args = ap.parse_args(argv)
+    if args.action in ("get", "search") and not args.value:
+        ap.error(f"{args.action} needs a value")
+    workspace, subject = store_location(args)
+    if args.action == "erase":
+        print("archive deleted" if K.erase(workspace) else "no archive")
+        return 0
+    try:
+        if not (workspace / S.STORE_DIR).is_dir():
+            raise S.MemoryError(f"no store at {workspace}")
+        memory = S.SomniMemory(workspace, subject)
+        if args.action == "sync":
+            out = K.sync(memory, keep_days=int(os.environ.get("SOMNI_KEEN_MIND_KEEP_DAYS") or 0))
+        elif args.action == "stats":
+            out = K.stats(memory)
+        elif args.action == "get":
+            out = K.get(memory, args.value, args.around)
+        else:
+            out = K.search(memory, args.value, args.limit, since=args.since, until=args.until)
+    except (S.MemoryError, OSError, ValueError) as exc:
+        print(f"somni: {exc}", file=sys.stderr)
+        return 2
+    if args.json or args.action in ("sync", "stats"):
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+    else:
+        for r in out:
+            flags = ", forgotten by Somni" if r.get("forgotten_by_somni") else ""
+            print(f"{r['id']} [{r.get('source')}{', ' + r['at'][:10] if r.get('at') else ''}{flags}]\n{r['text']}\n")
+        if not out:
+            print("no matches")
+    return 0
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
@@ -294,6 +346,8 @@ def main(argv):
         return embed_command(rest)
     if command == "amnesia":
         return amnesia_command(rest)
+    if command == "keen":
+        return keen_command(rest)
     if command == "config":
         from somni import config
         if rest[:1] == ["show"]:

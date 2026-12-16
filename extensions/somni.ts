@@ -178,6 +178,8 @@ const DREAM_RECORDS = Number.isInteger(configuredDreamRecords) ? Math.min(120, M
 const DREAM_MAX_PASSES = Math.floor(envNumber("SOMNI_DREAM_MAX_PASSES", 4, 1, 50));
 const CHECK_MS = 120_000; // for one question outside the conversation, so a stalled call can't hold up a night
 const CHECK_CLAIMS = !["0", "false", "off", "no"].includes((process.env.SOMNI_CHECK_CLAIMS ?? "1").toLowerCase());
+// Keen Mind (somni/keen.py): the original words of records, kept beside the store so a forgotten one can be read again.
+const KEEN = ["1", "true", "yes", "on"].includes((process.env.SOMNI_KEEN_MIND ?? "").toLowerCase());
 const DREAM_STATUS = !["0", "false", "off", "no"].includes((process.env.SOMNI_DREAM_STATUS ?? "1").toLowerCase());
 const DIGEST_TOOLS = new Set((process.env.SOMNI_DIGEST_TOOLS ?? "stream_read").split(",").map((name) => name.trim()));
 const MAX_IMAGE_INPUT = 4 * 1024 * 1024;
@@ -231,6 +233,8 @@ const CHECK_GUIDE = "Before you rely on something you remember, or on something 
 	"what you learned about the user later: a newer detail may mean it has quietly stopped being true. If so, say so and answer " +
 	"for how things are now. If nothing newer bears on it, rely on it. If what you need isn't in these memories, look for it with " +
 	"somni_search, which reads what was actually said, before you say you don't know.";
+const KEEN_GUIDE = " A record marked [forgotten …] keeps only its start: somni_exact with its ID gives back the original words, and " +
+	"somni_exact with a query searches all of them, when you need an exact detail (a URL, a number, a name, the wording).";
 /** Ends what somni_recall returns in a session: claims are what dreams kept, and the rest is still in the transcript. */
 const RECALL_HINT = "\n\n(These are the memories dreams kept. If the answer isn't here, somni_search reads what was actually said.)";
 
@@ -1338,6 +1342,32 @@ ${candidateGuide(candidates)}`;
 			return { content: asText(limit.note + (out.map(dated).join("\n") || "no matches")), details: out };
 		},
 	});
+	if (KEEN) pi.registerTool({
+		name: "somni_exact",
+		label: "Keen Mind",
+		description: "Exact recall (Keen Mind). Somni forgets old records on purpose, keeping only their start ([forgotten ...]); " +
+			"this returns their original words. Give ref, a record ID such as t000123 (p:t000123 for personal evidence), for its " +
+			"full text, with around (0-5) for the records either side. Or give query to search the original words of every " +
+			"record a night has reviewed, ranked; wrap it in double quotes for an exact phrase; since/until (YYYY-MM-DD) and " +
+			"source narrow it. Use it for an exact detail memory lost: a URL, a number, a name, the precise wording.",
+		parameters: Type.Object({
+			ref: Type.Optional(Type.String()), around: Type.Optional(Type.Integer({ description: "0-5" })),
+			query: Type.Optional(Type.String()), since: Type.Optional(Type.String()), until: Type.Optional(Type.String()),
+			source: Type.Optional(Type.String()), limit: Type.Optional(Type.Integer({ description: "1-20" })),
+		}),
+		async execute(_id: string, params: { ref?: string; around?: number; query?: string; since?: string; until?: string;
+			source?: string; limit?: number }) {
+			if (!params.ref && !params.query) throw new Error("Give ref or query.");
+			const docs = state.dream?.kind === "wiki" || state.dream?.kind === "journal";
+			if (docs && (params.ref ?? "").trim().startsWith("p:")) throw new Error("Project documentation can only use this project's records.");
+			const out = await readEvidence<any[]>("keen_exact", { ...params, query: params.query?.slice(0, 256),
+				around: Math.max(0, Math.min(5, params.around ?? 0)), limit: Math.max(1, Math.min(20, params.limit ?? 8)),
+				...(docs ? { scope: "project" } : {}) });
+			const line = (r: any) => `${r.id} [${r.source ?? "record"}${r.at ? `, ${r.at.slice(0, 10)}` : ""}` +
+				`${r.forgotten_by_somni ? ", forgotten by Somni" : ""}${r.original === false ? ", original not kept" : ""}] ${r.text}`;
+			return { content: asText(out.map(line).join("\n\n") || "no matches"), details: out };
+		},
+	});
 	pi.registerTool({
 		name: "somni_image",
 		label: "Somni image",
@@ -2026,6 +2056,9 @@ ${candidateGuide(candidates)}`;
 			if (DAYDREAMS && writable && await undreamedTurns()) void maybeDaydream(ctx, true);
 			// A day that ended without a journal (Pi closed, or the day passed in a long session) gets one now.
 			if (writable) void maybeJournal(ctx);
+			// Keen Mind catches up with what nights have reviewed since it last ran (nights also sync, before they forget).
+			if (KEEN && writable && !DAYDREAM_CHILD) void backend.request("keen_sync").catch((error: Error) =>
+				notify(ctx, `Keen Mind could not update its archive. ${error.message}`));
 			if (DAYDREAMS && DAYDREAM_MINUTES > 0 && writable) {
 				if (day.timer) clearInterval(day.timer);
 				day.timer = setInterval(() => { if (lastCtx && !state.dream) void maybeDaydream(lastCtx); }, DAYDREAM_MINUTES * 60_000);
@@ -2102,7 +2135,7 @@ ${candidateGuide(candidates)}`;
 			state.wordGuideShown = true;
 			guide = `\n\n${WORD_GUIDE}`;
 		}
-		return { message: { customType: "somni-index", content: `${notice}${index.trimEnd()}\n\n${CHECK_GUIDE}${guide}`, display: false } };
+		return { message: { customType: "somni-index", content: `${notice}${index.trimEnd()}\n\n${CHECK_GUIDE}${KEEN ? KEEN_GUIDE : ""}${guide}`, display: false } };
 	});
 
 	// A forked daydream keeps its session's prompt cache key, so its requests can reuse the session's cached prefix.
