@@ -160,15 +160,15 @@ class FeatureTest(unittest.TestCase):
             self.assertEqual(thumbnail.size, (24, 16))
             self.assertEqual(thumbnail.format, "JPEG")
 
-    def test_standalone_dream_pass_skips_personal_operations_without_a_retry(self):
+    def test_standalone_dream_pass_keeps_personal_facts_in_the_project(self):
         self.memory.set_phase("open")
         self.memory.record("ordinary_observation", "USER: I like tea.")
         self.memory.set_phase("closed")
         proposal = {"operations": [{"op": "add", "scope": "personal", "text": "Likes tea.", "status": "uncertain",
                                     "evidence": [{"ref": "t000001"}]}]}
         trace = dm.dream_pass(self.memory, self.memory.load().transcript, lambda *_: json.dumps(proposal))
-        self.assertEqual(trace["attempts"], [{"accepted": 0, "rejected": [], "personal_skipped": 1}])
-        self.assertFalse(self.memory.load().claims)
+        self.assertEqual(trace["attempts"], [{"accepted": 1, "rejected": []}])
+        self.assertEqual([c["text"] for c in self.memory.load().claims.values()], ["Likes tea."])
 
     def test_dream_pass_retries_with_reasons_and_never_raises(self):
         self.memory.set_phase("open")

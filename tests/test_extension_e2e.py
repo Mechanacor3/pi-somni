@@ -1415,7 +1415,7 @@ sys.exit(store.main())
         self.assertEqual(code, 0, err)
         self.assertEqual(out.splitlines()[-1], "Somni dream d000001: 0 added, 0 rejected, 0 merged.")
 
-    def test_print_dream_keeps_project_work_when_personal_memory_is_off(self):
+    def test_print_dream_keeps_personal_facts_in_the_project_when_personal_memory_is_off(self):
         self.pi.prompt("Anything new?")
         self.pi.close()
         ops = [{"op": "add", "scope": "personal", "status": "uncertain", "text": "Likes tea.", "evidence": [{"ref": "t000001"}]},
@@ -1425,13 +1425,13 @@ sys.exit(store.main())
         code, out, err = PiSession("extensions/somni.ts", self.work, self.upstream.port, mode="text",
                                    prompt="/somni-dream", env={"SOMNI_PERSONAL": "none"}).finish()
         self.assertEqual(code, 0, err)
-        self.assertIn("1 added, 0 rejected", out)
-        self.assertIn("Personal memory is off. Skipped 1 personal change", out)
+        self.assertIn("2 added, 0 rejected", out)
+        self.assertNotIn("Skipped", out)
         prompt = next(text_of(m.get("content")) for r in self.upstream.requests for m in r["messages"]
                       if text_of(m.get("content")).startswith("Dream pass."))
         self.assertNotIn("Personal memory is off.", prompt)
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
-        self.assertEqual([c["text"] for c in memory.claims.values()], ["Check for updates."])
+        self.assertEqual(sorted(c["text"] for c in memory.claims.values()), ["Check for updates.", "Likes tea."])
         self.assertEqual(len(memory.dreams), 1)
 
     def test_doctor_sees_an_explicit_personal_store_in_print_mode(self):
