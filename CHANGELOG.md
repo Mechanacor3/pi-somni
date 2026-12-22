@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.14.1 (unreleased)
+## 0.14.1 (2026-12-22)
 
 - **A broken Keen Mind archive no longer stops Somni.** With Keen Mind on, a damaged or locked archive, or a Python whose
   SQLite has no full-text search, ended the backend at session start, and recording with it. Now the session goes on and
