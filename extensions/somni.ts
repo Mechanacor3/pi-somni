@@ -2110,11 +2110,13 @@ ${candidateGuide(candidates)}`;
 			// A daydream that has committed its pass but not yet exited is announced now, not a turn later.
 			try {
 				const pass = (await getBackend().request<{ last_pass: any }>("status")).last_pass;
-				day.notice = livePassNotice(pass) ?? "";
-				// The exit handler skips a pass announced here, so the user's notice is shown here too.
-				if (day.notice) {
-					notify(ctx, day.notice);
+				const notice = livePassNotice(pass);
+				// The exit handler skips a pass announced here, so the user's notice is shown here too. If that handler
+				// announced it while this turn waited for the status, its notice is already set: leave it.
+				if (notice) {
+					day.notice = notice;
 					day.lessons = passLessons(pass);
+					notify(ctx, notice);
 				}
 			} catch {
 				// The worker's exit handler reports it instead.

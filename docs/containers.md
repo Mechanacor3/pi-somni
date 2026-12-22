@@ -8,7 +8,7 @@ scripted runs in general, see [Headless runs](headless.md).
 ## What a container needs
 
 - **Pi and Python 3.** Somni's backend uses only the standard library. Pillow is optional, for image thumbnails.
-  [`tests/e2e/Dockerfile`](../tests/e2e/Dockerfile) is a minimal image: Node, a pinned Pi, Python 3 and git.
+  [`tests/pi/Dockerfile`](../tests/pi/Dockerfile) is a minimal image: Node, a pinned Pi, Python 3 and git.
 - **Pi's login.** Give the container its own Pi agent directory (`PI_CODING_AGENT_DIR`) with the provider login
   it should use, mounted read-only where you can. Somni never reads it.
 - **A volume for the store.** Everything Somni keeps for a project is in one directory: `.pi/somni` under the

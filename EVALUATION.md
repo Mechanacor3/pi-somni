@@ -185,17 +185,22 @@ implemented and tested, but were not fully evaluated: the evaluation budget ran 
 
 ## Verification tests
 
-The offline Pi suite covers screenshot capture and citation, bounded tool results, run tags,
-one-shot and RPC dreams, writer recovery after `SIGKILL`, and a read-only extension install.
-It uses a scripted model that checks whether Pi sends the actual screenshot bytes.
+Tests are split by what they cost:
 
-From the Somni repository root:
+| Tier | Command | Needs | Costs |
+|---|---|---|---|
+| Free | `python3 tests/run.py` | Python 3.10+ | Nothing; well under a minute. Run it on every change |
+| Pi | `python3 tests/run.py pi` | A local Pi or Docker | Nothing, but a minute or two of real Pi against a scripted model |
+| Paid | `python3 tests/run.py paid` lists them | Model accounts | Money or plan usage. The runner never starts one |
+
+The free and Pi tiers run without your model keys and sign-in, so they can't spend anything. `-k TEXT` runs only tests with
+that text in their name.
+
+The Pi tier covers screenshot capture and citation, bounded tool results, run tags, one-shot and RPC dreams, writer
+recovery after `SIGKILL`, and a read-only extension install. Its scripted model checks whether Pi sends the actual
+screenshot bytes. It uses a local Pi when you name one, else the test image:
 
 ```bash
-python3 -m unittest discover -s tests -t .
-python3 -m unittest discover -s evals/state_bench/tests -t .
-# Run the Pi client test using the local Pi executable and a scripted model:
-PI_PLUGIN_E2E_BINARY="$(command -v pi)" python3 -m unittest tests.test_extension_e2e -v
-# Or use the test image:
-docker build -t pi-plugin-e2e:pi-1.5.2 tests/e2e && python3 -m unittest tests.test_extension_e2e
+PI_PLUGIN_E2E_BINARY="$(command -v pi)" python3 tests/run.py pi
+docker build -t pi-plugin-e2e:pi-1.5.2 tests/pi && python3 tests/run.py pi
 ```
