@@ -33,12 +33,14 @@ import pathlib
 import shutil
 import tempfile
 
+from somni.memory.errors import SomniError
+
 FORGETTING = ("wins", "conflict", "keep")
 ORIGIN = "merge"
 MAX_LISTED = 12
 
 
-class MergeError(ValueError):
+class MergeError(SomniError):
     pass
 
 

@@ -336,7 +336,7 @@ def check_keen(report, values, memory, workspace):
     try:
         stats = K.stats(memory)
     except Exception as exc:  # a damaged archive must not stop the report
-        report.add("error", "keen", f"cannot read {_short(path)}: {exc}", "`somni keen erase` deletes it; the next sync rebuilds it")
+        report.add("error", "keen", str(exc), "until the archive works again, nights keep every record whole")
         return
     days = values["keen_mind.keep_days"]
     kept = f"for {days} days" if days else "until you erase them with `somni amnesia`"

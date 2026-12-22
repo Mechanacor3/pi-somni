@@ -44,6 +44,7 @@ import subprocess
 import sys
 
 from .chel import verbs as chel
+from somni.memory.errors import SomniError
 
 NAME = chel.VERB_NAME
 SEGMENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
@@ -63,7 +64,7 @@ HISTORY_BYTES = 262_144
 RESERVED_PREFIX = "somni_"
 
 
-class ActionError(ValueError):
+class ActionError(SomniError):
     pass
 
 

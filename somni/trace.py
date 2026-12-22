@@ -19,6 +19,8 @@ narrowest width that reaches it and one short path, so a reader can judge it.
 import re
 from collections import deque
 
+from somni.memory.errors import SomniError
+
 WIDTHS = ("cited", "likely", "possible")
 REF = re.compile(r"\bt\d{6}\b")
 NODE = re.compile(r"t\d{6}|(?:p:)?n\d{6}|page:[a-z0-9][a-z0-9/-]*|journal:\d{4}-\d{2}-\d{2}|word:[a-z][a-z0-9_]*")
@@ -35,7 +37,7 @@ def _details(text):
             or (m[0][0].isupper() and not SENTENCE.search(text[max(0, m.start() - 8):m.start()]))}
 
 
-class TraceError(ValueError):
+class TraceError(SomniError):
     pass
 
 

@@ -12,7 +12,7 @@ from .constants import (
     FAILURE_CAUSES, FAILURE_KINDS, FAILURE_STAGES, MAX_CACHE_READS, MAX_CACHE_TEXT, MAX_DREAM_OPERATIONS,
     MAX_FAILURES_BYTES, MAX_INPUT_BYTES, MAX_RECORD_IMAGES, SCHEMA, SHA256, VAULT_DIR, ZERO_HASH,
 )
-from .errors import SomniError
+from .errors import AllRejected, ClaimLimit, NothingCommitted, SomniError
 from .evidence import _require_viewed_images, _resolve_digest
 from .files import _encode_log_record, _no_symlink, _write_text_atomic
 from .hashing import _record_hash, _salt, canonical, sha, token_estimate
@@ -74,7 +74,7 @@ class Dreams:
     def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
               snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
               redreamed=(), insisted=(), checks=None, dry=False, strict=False, personal_skipped=0,
-              personal_deferred=(), personal_reviewed=()):
+              personal_deferred=(), personal_reviewed=(), forgetting=True):
         """Apply one offline consolidation pass.
 
         By default the pass is all-or-nothing.  With ``partial=True`` an operation
@@ -104,6 +104,8 @@ class Dreams:
 
         ``personal_skipped`` counts changes omitted with personal memory off. A daydream whose parent uses
         personal memory defers only record IDs for a later night to review.
+
+        ``forgetting`` False keeps every old record whole for tonight, because Keen Mind couldn't archive it first.
 
         ``strict``: the dreamer wasn't told what the user's privacy settings allow, so what it skipped is still to be judged.
         """
@@ -149,10 +151,10 @@ class Dreams:
                 self._image_downgrades = None
             if not prepared and operations:
                 listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
-                raise SomniError(f"nothing committed: all {len(operations)} operation(s) were rejected. {listed[:1500]}")
+                raise AllRejected(f"nothing committed: all {len(operations)} operation(s) were rejected. {listed[:1500]}")
             if check and rejected:  # attempts remain: let the dream fix the rejected operations instead of losing them
                 listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
-                raise SomniError(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
+                raise NothingCommitted(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
                                   f"Fix them and resubmit the whole pass. {listed[:1500]}")
             if dry:
                 return None
@@ -161,7 +163,7 @@ class Dreams:
             checked = {body["id"]: checks[i] for i, (op, body) in zip(kept, prepared) if op == "add" and i in checks}
             # Sleep prunes: a night pass forgets old raw detail. It lists each stub's hash, then the stubs are written.
             night = snapshot is None and (actions or {}).get("author", "dream") == "dream"
-            forget = self._plan_forgetting(prepared) if night else {}
+            forget = self._plan_forgetting(prepared) if night and forgetting else {}
             self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
                                author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
                                backlog=backlog, redreamed=redreamed, checks=checked, strict=strict,
@@ -211,7 +213,7 @@ class Dreams:
                         operation = self._lenient_image_evidence(operation, viewed_images, index)
                     next_claim = self._prepare_dream_op(operation, simulated, pages, prepared, next_claim, viewed_images)
                 except (SomniError, OSError) as exc:
-                    if not partial or "claim limit reached" in str(exc):
+                    if not partial or isinstance(exc, ClaimLimit):
                         raise
                     rejected[index] = str(exc)[:300]
                     continue

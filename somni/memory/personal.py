@@ -6,7 +6,7 @@ import pathlib
 from .constants import (
     CLAIM_ID, MAX_DREAM_OPERATIONS, MAX_INPUT_BYTES, PERSONAL, PERSONAL_SUBJECT, SCHEMA, VAULT_DIR, _LOCAL_ID,
 )
-from .errors import SomniError
+from .errors import AllRejected, NothingCommitted, SomniError
 from .evidence import _strip_personal
 from .hashing import _is_erased, _record_hash, canonical, sha
 from .memory import SomniMemory
@@ -199,7 +199,7 @@ def _personal_pass(memory, personal, operations, project, rejected, options):
                 rejected.append({"index": i, "reason": f"personal: {str(exc)[:290]}"})
         while pending:
             if rejected and (options.get("check") or not options.get("partial")):
-                raise SomniError("nothing committed: " + rejected[0]["reason"])
+                raise NothingCommitted("nothing committed: " + rejected[0]["reason"])
             mapped, copies, added, imports = personal._plan_excerpts(memory._records_by_id, str(memory.store), pending.values())
             skips = [{**op, "ref": copies[op["ref"]]} for _, op in project if isinstance(op, dict)
                      and op.get("op") == "skip" and isinstance(op.get("ref"), str) and op["ref"] in copies]
@@ -229,7 +229,7 @@ def _personal_pass(memory, personal, operations, project, rejected, options):
             allowed = True if insisted is True else {copies[r] for r in insisted if r in copies}
             keep = {body["id"] for op, body in prepared if op == "add" and
                     (allowed is True or any(item["ref"] in allowed for item in body["evidence"]))}
-            forget = personal._plan_forgetting(prepared)
+            forget = personal._plan_forgetting(prepared) if options.get("forgetting", True) else {}
             personal._commit_dream(proposal, prepared, next_claim, [], merge=imports, checks=checked, insisted=keep,
                                    forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             personal._load_locked(force=True)
@@ -288,15 +288,15 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, defer_persona
     if project_pass:
         try:
             memory.dream(project, **{**options, "allow_empty": True, "dry": True, "checks": project_checks})
-        except SomniError as exc:
-            if options.get("check") or not str(exc).startswith("nothing committed"):
+        except NothingCommitted:
+            if options.get("check"):
                 raise
     rejected = []
     personal_pass = _personal_pass(memory, personal, personal_ops, project_ops, rejected, options)
     if rejected and (options.get("check") or not options.get("partial")):
-        raise SomniError("nothing committed: " + rejected[0]["reason"])
+        raise NothingCommitted("nothing committed: " + rejected[0]["reason"])
     if personal_pass is None and not project_ops:
-        raise SomniError(f"nothing committed: all {len(personal_ops)} personal operation(s) were rejected. "
+        raise AllRejected(f"nothing committed: all {len(personal_ops)} personal operation(s) were rejected. "
                           + "; ".join(f"op {r['index']}: {r['reason']}" for r in rejected)[:1500])
     layered = {"personal": personal_pass}
     if not project_pass:  # a daytime personal note: the project's session is still open
@@ -307,8 +307,8 @@ def _dream_layered(memory, personal, parsed, *, project_pass=True, defer_persona
     try:
         committed = memory.dream(project, **{**options, "allow_empty": True})
         rejected += [{"index": project_ops[r["index"]][0], "reason": r["reason"]} for r in committed.get("rejected", [])]
-    except SomniError as exc:
-        if personal_pass is None or not str(exc).startswith("nothing committed"):
+    except NothingCommitted as exc:
+        if personal_pass is None:
             raise
         # The personal operations stand. Commit an empty project pass so the records count as reviewed.
         rejected += [{"index": index, "reason": f"project: {str(exc)[:290]}"} for index, _ in project_ops]

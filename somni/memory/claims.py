@@ -6,7 +6,7 @@ from .clock import DEFAULT_DECAY, _activation, _env_number, _now, _parse_time, _
 from .constants import (
     CLAIM_ID, EVIDENCE_ID, MAX_CLAIMS, MAX_GIST_BYTES, MAX_NOTE_BYTES, MAX_STANDING, SCHEMA, STATUSES, _ref_number,
 )
-from .errors import SomniError
+from .errors import ClaimLimit, SomniError
 from .evidence import _check_evidence_kind, _locate_quote, _resolve_digest
 from .files import _encode_log_record
 from .hashing import _is_erased, _record_hash, _salt, sha
@@ -18,7 +18,7 @@ CLAIM_MENTION = re.compile(r"(?<![A-Za-z0-9])n[0-9]{6}(?![0-9])")
 
 def _require_claim_capacity(existing_count, limit=None):
     if existing_count >= (MAX_CLAIMS if limit is None else limit):
-        raise SomniError("claim limit reached; seal the bounded attempt")
+        raise ClaimLimit("claim limit reached; seal the bounded attempt")
 
 
 class Claims:

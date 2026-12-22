@@ -23,6 +23,7 @@ import subprocess
 from collections import Counter
 
 from .privacy import mask
+from somni.memory.errors import SomniError
 
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 MAX_NAME = 64
@@ -55,7 +56,7 @@ GUIDE = (
     "name, emails, IP addresses, anything shaped like a key); fix what it lists and call again.\n")
 
 
-class ShareError(ValueError):
+class ShareError(SomniError):
     pass
 
 

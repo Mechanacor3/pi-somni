@@ -8,7 +8,8 @@ from .siblings import _keen_module
 
 def _keen_sync(memory, personal, strict=False):
     """Keen Mind's archive (somni/keen.py) catches up with the project's store and the personal one. Off unless enabled.
-    Around a dream it never fails the dream (``strict`` False): the next sync catches up."""
+    Around a dream it never fails the dream (``strict`` False): the next sync catches up, and until then nights forget
+    nothing."""
     K = _keen_module()
     if not K.enabled():
         return None
@@ -24,6 +25,11 @@ def _keen_sync(memory, personal, strict=False):
                 raise
             out[name] = {"error": str(exc)[:300]}
     return out
+
+
+def _keen_problem(synced):
+    """What kept a sync from finishing, or None."""
+    return next((store["error"] for store in (synced or {}).values() if "error" in store), None)
 
 
 def _keen_exact(memory, personal, args):

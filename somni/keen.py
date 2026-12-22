@@ -21,6 +21,7 @@ Stdlib only. CLI: ``somni keen sync | stats | get ID | search QUERY | erase``.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import os
 import pathlib
@@ -28,6 +29,7 @@ import re
 import sqlite3
 
 from somni import store as S
+from somni.memory.errors import ArchiveError
 
 DIR = "keen-mind"
 DB = "archive.sqlite"
@@ -57,19 +59,33 @@ def _now():
     return dt.datetime.now(dt.timezone.utc)
 
 
-def connect(workspace, create=True):
-    """The archive of the store at ``workspace``; None when there is none and ``create`` is False."""
+@contextlib.contextmanager
+def archive(workspace, create=True):
+    """The archive of the store at ``workspace``, closed again at the end; None when there is none and ``create`` is False.
+    Whatever goes wrong with the database, here or in the block, is raised as an ArchiveError that says what to do."""
     path = archive_path(workspace)
-    if not path.exists():
-        if not create:
-            return None
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
-    db = sqlite3.connect(path, timeout=30)
-    db.execute("PRAGMA secure_delete=ON")
-    db.execute("PRAGMA journal_mode=DELETE")  # no WAL file to hold erased text
-    db.executescript(SCHEMA)
-    return db
+    db = None
+    try:
+        if not path.exists():
+            if not create:
+                yield None
+                return
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(path, timeout=30)
+        db.execute("PRAGMA secure_delete=ON")
+        db.execute("PRAGMA journal_mode=DELETE")  # no WAL file to hold erased text
+        db.executescript(SCHEMA)
+        yield db
+    except sqlite3.OperationalError as exc:  # locked, a full disk, no FTS5 in this Python
+        raise ArchiveError(f"Keen Mind's archive {path} can't be used right now: {exc}") from exc
+    except sqlite3.Error as exc:
+        raise ArchiveError(f"Keen Mind's archive {path} is damaged: {exc}. `somni keen erase` deletes it and the next sync "
+                           "starts a new one from the records Somni still holds whole; the original words of forgotten "
+                           "records were only in the old one") from exc
+    finally:
+        if db is not None:
+            db.close()
 
 
 def _reviewed(memory):
@@ -116,8 +132,7 @@ def sync(memory, keep_days=0, now=None):
     memory.load()
     keep, drop = _wanted(memory)
     present = {identity for identity in (S._entry_identity(r) for r in memory.transcript) if identity}
-    db = connect(memory.workspace)
-    try:
+    with archive(memory.workspace) as db:
         held = {row[0] for row in db.execute("SELECT entry_id FROM records")}
         gone = (held & drop) | (held - present)
         cutoff = None
@@ -139,28 +154,23 @@ def sync(memory, keep_days=0, now=None):
         if gone:
             _compact(db)
         count = db.execute("SELECT count(*) FROM records").fetchone()[0]
-    finally:
-        db.close()
     return {"added": added, "dropped": len(gone), "held": count}
 
 
 def drop(memory):
     """After amnesia: remove from the archive every record the store no longer holds whole. Nothing to do without one."""
-    if archive_path(memory.workspace).exists():
+    with archive(memory.workspace, create=False) as db:
+        if db is None:
+            return 0
         memory.load()
         _, unwanted = _wanted(memory)
         present = {identity for identity in (S._entry_identity(r) for r in memory.transcript) if identity}
-        db = connect(memory.workspace)
-        try:
-            held = {row[0] for row in db.execute("SELECT entry_id FROM records")}
-            gone = (held & unwanted) | (held - present)
-            with db:
-                _delete(db, gone)
-            _compact(db)
-            return len(gone)
-        finally:
-            db.close()
-    return 0
+        held = {row[0] for row in db.execute("SELECT entry_id FROM records")}
+        gone = (held & unwanted) | (held - present)
+        with db:
+            _delete(db, gone)
+        _compact(db)
+        return len(gone)
 
 
 def erase(workspace):
@@ -181,16 +191,13 @@ def erase(workspace):
 def forget_entries(workspace, identities):
     """Amnesia: remove these entries from the archive now, before its rewrite commits. Nothing to do without an archive."""
     identities = [i for i in identities if i]
-    if not identities or not archive_path(workspace).exists():
-        return 0
-    db = connect(workspace)
-    try:
+    with archive(workspace, create=False) as db:
+        if db is None or not identities:
+            return 0
         with db:
             _delete(db, identities)
         _compact(db)
         return len(identities)
-    finally:
-        db.close()
 
 
 def _row(row, forgotten):
@@ -209,8 +216,7 @@ def get(memory, ref, around=0):
         raise KeenError(f"no record {ref}")
     if type(around) is not int or not 0 <= around <= 5:
         raise KeenError("around must be 0-5")
-    db = connect(memory.workspace, create=False)
-    try:
+    with archive(memory.workspace, create=False) as db:
         out = []
         for seq in range(max(1, record["seq"] - around), min(len(memory.transcript), record["seq"] + around) + 1):
             current = memory.transcript[seq - 1]
@@ -228,9 +234,6 @@ def get(memory, ref, around=0):
                 out.append({"id": current["id"], "seq": seq, "at": current.get("at"), "source": current.get("source"),
                             "text": current["text"], "forgotten_by_somni": True, "original": False})
         return out
-    finally:
-        if db is not None:
-            db.close()
 
 
 def _match(query):
@@ -253,10 +256,9 @@ def search(memory, query, limit=10, since=None, until=None, source=None):
     if type(limit) is not int or not 1 <= limit <= 20:
         raise KeenError("limit must be 1-20")
     memory.load()
-    db = connect(memory.workspace, create=False)
-    if db is None:
-        return []
-    try:
+    with archive(memory.workspace, create=False) as db:
+        if db is None:
+            return []
         sql = ("SELECT r.entry_id, r.id, r.seq, r.at, r.source, r.sha256, r.text FROM words w JOIN records r "
                "ON r.entry_id = w.entry_id WHERE words MATCH ?")
         params = [match]
@@ -267,10 +269,6 @@ def search(memory, query, limit=10, since=None, until=None, source=None):
         sql += " ORDER BY bm25(words), r.seq DESC LIMIT ?"
         params.append(limit)
         rows = db.execute(sql, params).fetchall()
-    except sqlite3.OperationalError as exc:
-        raise KeenError(f"search failed: {exc}") from None
-    finally:
-        db.close()
     out = []
     for row in rows:
         current = memory._records_by_id.get(row[1])
@@ -282,13 +280,10 @@ def stats(memory):
     """How many records the archive holds, how many of them Somni has forgotten, and how many wait for a sync."""
     memory.load()
     keep, _ = _wanted(memory)
-    db = connect(memory.workspace, create=False)
-    if db is None:
-        return {"archive": False, "held": 0, "forgotten_held": 0, "waiting": len(keep)}
-    try:
+    with archive(memory.workspace, create=False) as db:
+        if db is None:
+            return {"archive": False, "held": 0, "forgotten_held": 0, "waiting": len(keep)}
         held = {row[0] for row in db.execute("SELECT entry_id FROM records")}
-    finally:
-        db.close()
     forgotten = {S._entry_identity(r) for r in memory.transcript if "forgotten" in r}
     return {"archive": True, "held": len(held), "forgotten_held": len(held & forgotten), "waiting": len(set(keep) - held),
             "bytes": archive_path(memory.workspace).stat().st_size}

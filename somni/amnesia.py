@@ -27,6 +27,7 @@ import shutil
 import signal
 
 from somni import trace as T
+from somni.memory.errors import SomniError
 
 STAGE = ".amnesia"
 LOGS = ("transcript.jsonl", "notes.jsonl", "dreams.jsonl", "wiki.jsonl", "journal.jsonl")
@@ -35,7 +36,7 @@ GROUPS = ("says", "built", "might")
 MAX_MIGHT = 20
 
 
-class AmnesiaError(ValueError):
+class AmnesiaError(SomniError):
     pass
 
 

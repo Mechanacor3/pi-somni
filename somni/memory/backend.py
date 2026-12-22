@@ -11,8 +11,8 @@ from .constants import (
     MAX_BACKEND_REQUEST, MAX_DREAM_IMAGES, MAX_IMAGE_BYTES, MAX_INPUT_BYTES, PERSONAL, SHOWN_ID,
 )
 from .dreams import _dream_summary
-from .errors import SomniError, _fault
-from .exact import _keen_exact, _keen_sync
+from .errors import NothingCommitted, SomniError, _answerable, _error_reply
+from .exact import _keen_exact, _keen_problem, _keen_sync
 from .files import _seeded_only
 from .hashing import _record_hash, canonical
 from .memory import SomniMemory
@@ -160,7 +160,7 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                      for item in (op.get("evidence") if isinstance(op.get("evidence"), list) else []) if isinstance(item, dict)}
             # The settings check has compared them with the user's words: the dreamer doesn't get to overrule that unasked.
             if left := [f'{ref} (allowed: "{by}")' for ref, by in args["allowed"].items() if by != "ordinary" and ref not in cited]:
-                raise SomniError(f"nothing committed: no operation adds what the user allowed in {', '.join(left)}. Their own setting "
+                raise NothingCommitted(f"nothing committed: no operation adds what the user allowed in {', '.join(left)}. Their own setting "
                                   "comes before every rule about private details. Add each, citing its record. If a claim already "
                                   "holds it, submit the same again")
         # A deep-sleep run commits while its session keeps recording: a live pass bound to the current head.
@@ -203,8 +203,8 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
             checks.update({i: {"verdict": "full"} for i, op in enumerate(operations)
                            if i not in checks and isinstance(op, dict) and C.key(op) in passed})
         night = method == "dream" and daydream is None and not args.get("wiki_only")
-        if night:
-            _keen_sync(memory, personal)  # before tonight's forgetting can turn a record into a stub
+        # Keen Mind takes tonight's records first. If it can't, nothing is forgotten: the original words exist only here.
+        problem = _keen_problem(_keen_sync(memory, personal)) if night else None
         dream, layered = _dream_layered(memory, both, parsed, partial=True, **({"checks": checks} if checks else {}),
                                         check=args.get("check") is True,
                                         allow_empty=True, viewed_images=viewed, actions=options,
@@ -216,12 +216,13 @@ def _handle_request(memory, method, args, *, writable, context=None, image_bytes
                                         **({"strict": True} if args.get("strict") is True else {}),
                                         **({"redreamed": _redreamed(memory, args["redreamed"]),
                                             "insisted": _redreamed(memory, args.get("once") or [])} if args.get("redreamed") else {}),
-                                        **({"backlog": True} if through is not None else {}))
+                                        **({"backlog": True} if through is not None else {}),
+                                        **({"forgetting": False} if problem else {}))
         memory.clear_dream_cache()
         memory.__dict__.pop("_checks_passed", None)
         if night:
-            _keen_sync(memory, personal)  # tonight's privacy verdicts: what may join, and what must leave
-        summary = {**dream, **_dream_summary(dream)}
+            problem = _keen_problem(_keen_sync(memory, personal)) or problem  # tonight's privacy verdicts: who joins, who leaves
+        summary = {**dream, **_dream_summary(dream), **({"keen_problem": problem} if problem else {})}
         if layered:
             mine = layered["personal"]
             summary["rejected"] = layered["rejected"]
@@ -530,10 +531,10 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                 if shown:
                     shown.see(request["method"], result)
                 reply(request_id, result=result)
-            except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
-                category = _fault(exc)
-                reply(request_id, error=str(exc) if isinstance(exc, SomniError) else f"{type(exc).__name__}: {exc}",
-                      **({"category": category} if category else {}))
+            except Exception as exc:
+                if not _answerable(exc):
+                    raise
+                reply(request_id, **_error_reply(exc))
         return
     personal = _open_personal(personal_path, scheduled_verification=True) if personal_path else None
     lease = _Lease(memory)
@@ -596,10 +597,10 @@ def _serve(memory, record, *, context, image_bytes, image_max_edge, actions=Fals
                 if shown:
                     shown.see(request["method"], result)
                 reply(request_id, result=result)
-            except (ValueError, OSError, KeyError, TypeError, RecursionError, OverflowError) as exc:
-                category = _fault(exc)
-                reply(request_id, error=str(exc) if isinstance(exc, SomniError) else f"{type(exc).__name__}: {exc}",
-                      **({"category": category} if category else {}))
+            except Exception as exc:
+                if not _answerable(exc):
+                    raise
+                reply(request_id, **_error_reply(exc))
     finally:
         # The last session out closes the phase. While others record, the owner leaves it open for them, and one of
         # them takes the lease over at its next turn.

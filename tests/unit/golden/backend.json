@@ -853,7 +853,7 @@ null
 [
 "action_tools",
 {
-"fault": "somni_bug",
+"fault": null,
 "refused": "each tool needs a valid name"
 }
 ],
@@ -1430,7 +1430,7 @@ null
 [
 "action_try",
 {
-"fault": "somni_bug",
+"fault": null,
 "refused": "inspect takes a path like rpc.mcp.body"
 }
 ],

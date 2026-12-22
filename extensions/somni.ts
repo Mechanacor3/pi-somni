@@ -42,7 +42,7 @@ import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync 
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Backend, faultOf, type Fault } from "./backend.ts";
+import { Backend, codeOf, faultOf, type Fault } from "./backend.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG_PY = resolve(HERE, "../somni/config.py");
@@ -319,6 +319,7 @@ type DreamResult = {
 	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number;
 	rejected?: { index: number; reason: string }[];
 	personal_skipped?: number; personal_deferred?: string[];
+	keen_problem?: string; // Keen Mind couldn't archive the originals, so this night forgot nothing
 	skipped?: string; // sensitive details this pass left out, named for the user ("your health")
 };
 type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string };
@@ -340,7 +341,7 @@ type DreamKind = "dream" | "wiki" | "daydream" | "deepsleep" | "journal";
 type JournalDay = { date: string; today: string; records: TranscriptRecord[]; clipped_to: number | null; bytes: number;
 	claims: { id: string; text: string; state: string; status: string }[];
 	entry: { body: string; version: number } | null };
-type DreamRun = { reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string;
+type DreamRun = { reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string; errorCode?: string;
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
@@ -423,10 +424,11 @@ async function passLessons(pass: any) {
 }
 
 /** What a pass chose not to remember, for the user. It names the kind of thing, never the thing. */
-function skippedNotice(pass: { skipped?: string; personal_skipped?: number; personal_deferred?: string[] }) {
+function skippedNotice(pass: { skipped?: string; personal_skipped?: number; personal_deferred?: string[]; keen_problem?: string }) {
 	const deferred = pass.personal_deferred?.length ? ` Set aside ${pass.personal_deferred.length} record(s) for personal review next night.` : "";
 	const personal = pass.personal_skipped ? ` Personal memory is off. Skipped ${pass.personal_skipped} personal change(s).` : "";
-	return personal + deferred + (pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
+	const keen = pass.keen_problem ? ` ${pass.keen_problem}. Until it works again, no old record is forgotten.` : "";
+	return personal + deferred + keen + (pass.skipped ? ` Just so you know, I'm choosing to forget what you said about ${pass.skipped}. If you want it ` +
 		"kept anyway, /somni-doctor privacy does that." : "");
 }
 
@@ -788,7 +790,7 @@ export default function (pi: ExtensionAPI) {
 		// A fault while saving, or one that left nothing to save, explains the failure better than what the model did next.
 		if (run.fault && (run.fault.stage === "submit" || run.submissions === 0 || !state.backend)) return run.fault;
 		if (run.exhausted) return { cause: "budget_exhausted", detail: `${run.exhausted} limit reached. ${run.error ?? ""}` };
-		if (run.error) return { cause: run.error.startsWith("nothing committed: all") ? "all_rejected" : "invalid_submission", detail: run.error };
+		if (run.error) return { cause: run.errorCode === "all_rejected" ? "all_rejected" : "invalid_submission", detail: run.error };
 		if (run.submissions === 0) return { cause: "no_submission", detail: error.message };
 		return { cause: "other", detail: error.message, category: faultOf(error) ?? "unknown" };
 	}
@@ -1487,6 +1489,7 @@ ${candidateGuide(candidates)}`;
 					allowedList(judged!.allowed) + "If a claim already holds one, leave it."), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
+				run.errorCode = codeOf(error);
 				noteFault(run, error, "submit");
 				throw error;
 			} finally {
@@ -1514,6 +1517,7 @@ ${candidateGuide(candidates)}`;
 				return { content: asText(out), details: out };
 			} catch (error) {
 				run.error = (error as Error).message;
+				run.errorCode = codeOf(error);
 				noteFault(run, error, "submit");
 				throw error;
 			} finally {

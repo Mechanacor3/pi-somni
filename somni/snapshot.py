@@ -20,6 +20,8 @@ import shutil
 import tarfile
 import tempfile
 
+from somni.memory.errors import SomniError
+
 FORMAT = "somni-snapshot/1"
 MANIFEST = "somni-snapshot.json"
 STORE_DIR = "somni-v1"
@@ -28,7 +30,7 @@ SKIP_DIRS = {"forks"}
 MAX_FILES = 100_000
 
 
-class SnapshotError(ValueError):
+class SnapshotError(SomniError):
     pass
 
 

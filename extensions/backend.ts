@@ -1,15 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 
-type Reply = { id: number; result?: unknown; error?: string; category?: Fault };
+type Reply = { id: number; result?: unknown; error?: string; category?: Fault; code?: string };
 
-/** Where a failure came from. An error without one is a refusal Somni meant to give. */
+/** Where a failure came from. An error without one is a refusal Somni meant to give; `code` names one the extension treats in its own way. */
 export type Fault = "api_error" | "tool_error" | "somni_bug" | "unknown";
 export class BackendError extends Error {
-	constructor(message: string, readonly category?: Fault) {
+	constructor(message: string, readonly category?: Fault, readonly code?: string) {
 		super(message);
 	}
 }
+export const codeOf = (error: unknown) => (error instanceof BackendError ? error.code : undefined);
 export const faultOf = (error: unknown) => (error instanceof BackendError ? error.category : undefined);
 
 /** The settings the store itself reads. The backend gets these and nothing else from Pi's environment. */
@@ -46,7 +47,7 @@ export class Backend {
 				const reply = JSON.parse(line) as Reply;
 				const pending = this.pending.get(reply.id);
 				if (!pending) throw new Error("Unexpected Somni backend reply");
-				if (reply.error !== undefined) pending.reject(new BackendError(reply.error, reply.category));
+				if (reply.error !== undefined) pending.reject(new BackendError(reply.error, reply.category, reply.code));
 				else pending.resolve(reply.result);
 			} catch (error) {
 				this.fail(new BackendError((error as Error).message, "somni_bug"));
