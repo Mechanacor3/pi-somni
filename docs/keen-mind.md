@@ -1,6 +1,6 @@
 # Keen Mind: exact recall (off by default)
 
-Somni forgets on purpose. After `forget.after_days` (30 by default), an old record shrinks to a stub: its start, any quotes
+Somni forgets on purpose. After `memory.forget_after_days` (30 by default), an old record shrinks to a stub: its start, any quotes
 that memories cite, and a hash of the original. Dreams keep what mattered and let the rest go. Most of the time that's what
 you want.
 

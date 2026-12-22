@@ -209,3 +209,6 @@ docker build -t pi-plugin-e2e:pi-1.5.2 tests/pi && python3 tests/run.py pi
 
 `tests/unit/test_golden.py` plays a project's life through every backend method and compares each answer with a recorded
 file. After a change you meant, record it again with `python3 -m tests.unit.test_golden --accept` and review the diff.
+
+`python3 tests/profiles.py v0.14.2` lists which of the [profiles](docs/profiles/README.md#asking-them-about-a-change) a change
+since that release touches. It informs a decision rather than passing or failing it, so the runner doesn't include it.

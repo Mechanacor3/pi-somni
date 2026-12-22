@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.15.0 (unreleased)
+
+- **[Find your profile](docs/profiles/README.md).** Eight made-up people, from one big codebase to no code at all, each with
+  their week, how they use Somni and a `somni.conf` to copy. They replace the three example setups;
+  [schedules and harnesses](docs/setups.md) stay where they were.
+- **For developers.** `python3 tests/profiles.py v0.14.2` lists which profiles a change touches, and
+  [each has an opinion](docs/profiles/README.md#asking-them-about-a-change) to weigh.
+
 ## 0.14.2 (2026-12-22)
 
 - **Memory no longer fills up at 512 claims.** A store held at most 512 claims, and claims that had been corrected, updated,

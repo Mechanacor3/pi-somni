@@ -8,7 +8,7 @@ With action words on, it can also turn chores you repeat into one-step tools. Ev
 You can also keep a personal journal and read it alongside the work you did across projects.
 
 **New here? Start with [Using Somni day to day](docs/everyday-use.md)**: setup, the daily loop,
-correcting a memory, and privacy.
+correcting a memory, and privacy. Then [find the profile closest to you](#find-your-profile) and copy its settings.
 
 ## Install
 
@@ -30,6 +30,22 @@ fail on them; daydreams, for example, fail on Pi 1.0.0.
 2. Run `/somni-dream smoke test convention`, then `/somni-wiki project conventions`. These make model calls. The
    resulting notes are in `.pi/somni/somni-v1/vault/`.
 3. Start a fresh Pi session in the same directory and ask which port the smoke test uses.
+
+## Find your profile
+
+Somni works without a settings file. These made-up people show what to change for different kinds of work, each with a
+`somni.conf` to copy and what to run when:
+
+| If you... | Start from |
+|---|---|
+| live in one big codebase all day | [The mega-project](docs/profiles/mega-project.md) |
+| hop between many repositories, working the same way in each | [The bug fixer](docs/profiles/bug-fixer.md) |
+| want help with life, not code | [The everyday person](docs/profiles/everyday-person.md) |
+| have an agent practising a task from a script | [The robot learner](docs/profiles/robot-learner.md) |
+| have clients who must be kept apart | [The careful consultant](docs/profiles/consultant.md) |
+| need exact quotes and sources | [The researcher](docs/profiles/researcher.md) |
+| get through long incidents | [The on-call engineer](docs/profiles/on-call.md) |
+| run a small model on your own machine | [The local tinkerer](docs/profiles/local-tinkerer.md) |
 
 ## One person, many projects
 
