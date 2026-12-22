@@ -14,7 +14,7 @@ LAYERS = [
     "storage", "images", "transcript", "forgetting", "claims", "wiki", "journal", "words", "dreams", "recall", "reports",
     "memory",
     # what runs on top of a memory
-    "sessions", "recent", "personal", "exact", "backend", "cli",
+    "sessions", "recent", "personal", "exact", "passes", "requests", "backend", "cli",
 ]
 
 

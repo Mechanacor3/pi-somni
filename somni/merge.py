@@ -434,7 +434,7 @@ def apply(ours, theirs, details):
         insisted = {new for their_id, new in details["new_claims"].items() if theirs.claims[their_id].get("insisted")}
         checks = {new: theirs.claims[their_id]["check"] for their_id, new in details["new_claims"].items()
                   if "check" in theirs.claims[their_id]}
-        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge", insisted=insisted, checks=checks,
+        ours._commit_dream(proposal, prepared, next_claim, rejected, author="merge", insisted_claims=insisted, claim_checks=checks,
                            forgot={str(seq): S.sha(stub) for seq, stub in forget.items()},
                            merge={"records": encoded, "count": details["count"], "head": details["head"],
                                   "bound": bound, "bound_head": bound_head, "report": details["pass"]})

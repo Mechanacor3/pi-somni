@@ -1,5 +1,6 @@
 """Matching what a claim cites with what a record says: quotes and image digests."""
 
+import json
 import re
 
 from .constants import EVIDENCE_KINDS, LINE_GUTTER, MIN_LOCATED_QUOTE, PERSONAL, QUOTE_CHARS, QUOTE_MARKUP
@@ -97,3 +98,28 @@ def _strip_personal(value):
     if isinstance(value, list):
         return [_strip_personal(item) for item in value]
     return value
+
+
+def _loads_closed(text):
+    """json.loads, for a model that lost count of its brackets: when the text ends after a complete value and only closing
+    brackets are missing, they are added. Anything else wrong with it stays an error."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        opened, quoted, escaped = [], False, False
+        for char in text:
+            if quoted:
+                quoted, escaped = escaped or char != '"', not escaped and char == "\\"
+            elif char == '"':
+                quoted = True
+            elif char in "[{":
+                opened.append("]" if char == "[" else "}")
+            elif char in "]}" and (not opened or opened.pop() != char):
+                raise
+        if quoted or not opened or text.rstrip()[-1:] not in ("}", "]"):
+            raise
+        try:
+            return json.loads(text + "".join(reversed(opened)))
+        except ValueError:
+            pass
+        raise

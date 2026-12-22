@@ -288,7 +288,7 @@ class _Rewrite:
                 **_S()._without_salt(event)}
 
     def _claim_event(self, old, claims):
-        S, M, claim = self.S, self.S.SomniMemory, old["claim"]
+        M, claim = self.S.SomniMemory, old["claim"]
         if claim["id"] in self.claims:
             new = {"id": claim["id"], "text": f"[{self.now[:10]}] {_S().ERASED_STUB}", "status": "uncertain", "salience": 1, "links": [],
                    "evidence": [{"ref": item["ref"]} for item in claim["evidence"]],

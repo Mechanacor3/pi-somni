@@ -65,7 +65,7 @@ from somni.memory.files import (
     _append, _append_encoded, _atomic_json, _encode_log_record, _lock_file, _no_symlink, _read_json, _read_log,
     _read_regular, _sync_directory, _write_bytes_durable, _write_text_atomic,
 )
-from somni.memory.evidence import _locate_quote, _resolve_digest, _strip_personal
+from somni.memory.evidence import _loads_closed, _locate_quote, _resolve_digest, _strip_personal
 from somni.memory.ranking import _STOP, _bm25, _page_excerpt, _stem, _terms, search_text
 from somni.memory.storage import _safe_id, _validate_limits
 from somni.memory.images import _image_bytes, _image_type
@@ -77,7 +77,8 @@ from somni.memory.memory import SomniMemory
 from somni.memory.sessions import _Lease, _SessionSlot
 from somni.memory.recent import DAYDREAM_OVERLAP, _recent
 from somni.memory.personal import _dream_layered, _layered_index, _open_personal, _personal_ids
-from somni.memory.backend import _Shown, _action_try, _handle_request, _loads_closed
+from somni.memory.requests import _action_try, _handle_request
+from somni.memory.backend import _Shown
 from somni.memory.cli import _input_json, main, outcome_arguments, parser, record_outcome_from_args
 
 LayeredMemory = SomniMemory  # backwards-compatible names

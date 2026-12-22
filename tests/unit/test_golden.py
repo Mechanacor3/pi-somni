@@ -25,6 +25,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import store as S  # noqa: E402
+from somni.memory.requests import HANDLERS  # noqa: E402
 from tests.unit.test_actions import CANCEL  # noqa: E402
 from tests.unit.test_new_features import PNG  # noqa: E402
 
@@ -443,11 +444,8 @@ class GoldenTest(unittest.TestCase):
 
     def test_the_script_calls_every_backend_method(self):
         called = {label.split(" as ")[0] for label, _ in json.loads(GOLDEN.read_text(encoding="utf-8"))["replies"]}
-        source = (ROOT / "somni" / "memory" / "backend.py").read_text(encoding="utf-8")
-        body = source[source.index("def _handle_request("):source.index("def _action_try(")]
-        methods = {name for line in re.findall(r"^    (?:el)?if (method .*)", body, re.M) for name in re.findall(r'"(\w+)"', line)}
-        self.assertEqual(methods - called, set())
-        self.assertGreater(len(methods), 40)
+        self.assertEqual(set(HANDLERS) - called, set())
+        self.assertGreater(len(HANDLERS), 40)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Amnesia: what the user erases is gone from every file, and no hash that is left can confirm a guess at it."""
 import base64
-import json
 import os
 import pathlib
 import pty

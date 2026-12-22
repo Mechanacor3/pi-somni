@@ -1,5 +1,6 @@
 """A dream pass: checking a proposal, committing it, and what is kept of attempts that failed."""
 
+from dataclasses import dataclass, replace
 import datetime as _dt
 import json
 import os
@@ -68,110 +69,87 @@ def _dream_summary(dream):
             "transcript_head": dream["transcript_head"]}
 
 
+@dataclass(frozen=True)
+class PassOptions:
+    """How one dream pass is taken."""
+    partial: bool = False  # skip and list an operation that fails, instead of refusing the pass
+    check: bool = False  # attempts remain: refuse a pass with any rejected operation, so the dream can fix and resubmit it
+    dry: bool = False  # validate the pass and save nothing
+    allow_empty: bool = False  # accept a pass with no operations: a review that found nothing worth changing, on the record
+    snapshot: int | None = None  # a daydream or one part of a backlog: evidence is limited to the first H records, and the
+    #                              phase isn't checked, so the pass can commit while the session keeps recording
+    backlog: bool = False  # ... one part of a backlog, so not a live pass
+    actions: dict | None = None  # action words are on: {"allow": names or None, "reserved": tool names, "author": who}
+    viewed_images: set | None = None  # {(ref, sha256)}: cited images must have been viewed in this dream
+    lenient_images: bool = False  # keep a citation's {ref} when only its image digest is wrong or unviewed; a verified claim
+    #                               left without proof becomes uncertain, and the pass lists each downgrade
+    checks: dict | None = None  # {operation index: verdict} of the claim check (claimcheck.py): a claim without full support
+    #                             is saved as uncertain, with the verdict
+    usage: dict | None = None  # what the dreaming model reported spending
+    shown: set | None = None  # the memories the dreamer had in view (see trace.py)
+    redreamed: tuple = ()  # records an earlier pass skipped for privacy that this one looked at again
+    insisted: tuple = ()  # ... those of them whose detail the user said to keep whatever the settings say
+    insisted_all: bool = False  # the same for the whole pass: a note the user insisted on
+    strict: bool = False  # the dreamer wasn't told what the privacy settings allow: what it skipped is still to be judged
+    personal_skipped: int = 0  # changes left out because personal memory is off
+    personal_deferred: tuple = ()  # a daydream whose parent uses personal memory leaves these records to a later night
+    personal_reviewed: tuple = ()  # ... and the night that reviews them says so
+    forgetting: bool = True  # False keeps every old record whole tonight, because Keen Mind couldn't archive it first
+
+    @property
+    def author(self):
+        return (self.actions or {}).get("author", "dream")
+
+    def verdict(self, index):
+        return (self.checks or {}).get(index)
+
+
 class Dreams:
     _image_downgrades = None  # a list while a lenient-image dream pass is being prepared
 
-    def dream(self, proposal, partial=False, *, allow_empty=False, viewed_images=None, actions=None,
-              snapshot=None, usage=None, lenient_images=False, backlog=False, check=False, shown=None,
-              redreamed=(), insisted=(), checks=None, dry=False, strict=False, personal_skipped=0,
-              personal_deferred=(), personal_reviewed=(), forgetting=True):
-        """Apply one offline consolidation pass.
+    def dream(self, proposal, partial=False, **options):
+        """Apply one offline consolidation pass; ``options`` are the fields of PassOptions.
 
-        By default the pass is all-or-nothing.  With ``partial=True`` an operation
-        that fails validation is skipped and listed in the pass record's
-        ``rejected`` field (index and reason), so a model-authored pass keeps its
-        valid operations and the rejection itself becomes part of the trace.  At
-        least one operation must still be accepted.
-
-        ``actions`` enables action-word operations: ``{"allow": names or None,
-        "reserved": session tool names, "author": "dream" or "human"}``.
-
-        ``snapshot`` (a transcript count H) makes this a live pass, a daydream: it may run
-        while a session keeps recording, may cite only records 1..H, and is bound to the
-        transcript head at H rather than the current head.
-
-        ``backlog`` with ``snapshot`` H makes this one pass of a night that works through a backlog in order: it
-        reviewed records up to H only, so the next pass starts there. It is not a daydream (not ``live``).
-
-        ``lenient_images`` keeps a citation's {ref} when only its image digest is wrong or unviewed,
-        downgrading a verified claim that is left without proof; the pass lists each downgrade.
-
-        ``redreamed`` lists records an earlier pass skipped for privacy that this one looked at again. ``insisted`` lists
-        those of them whose detail the user said to keep whatever the settings say, or is True for a note they insisted on.
-
-        ``checks`` is {operation index: verdict} from the claim check (claimcheck.py): a claim without full support is saved
-        as uncertain, with the verdict. ``dry`` validates the pass and saves nothing.
-
-        ``personal_skipped`` counts changes omitted with personal memory off. A daydream whose parent uses
-        personal memory defers only record IDs for a later night to review.
-
-        ``forgetting`` False keeps every old record whole for tonight, because Keen Mind couldn't archive it first.
-
-        ``strict``: the dreamer wasn't told what the user's privacy settings allow, so what it skipped is still to be judged.
+        By default the pass is all-or-nothing.  With ``partial=True`` an operation that fails validation is skipped and
+        listed in the pass record's ``rejected`` field (index and reason), so a model-authored pass keeps its valid
+        operations and the rejection itself becomes part of the trace.  At least one operation must still be accepted.
         """
+        opts = PassOptions(partial=partial, **options)
         if not isinstance(proposal, dict) or proposal.get("schema") != SCHEMA or set(proposal) != {"schema", "operations"}:
             raise SomniError(f'a dream proposal is exactly {{"schema": {SCHEMA}, "operations": [...]}}; '
                               f"got {'keys ' + ', '.join(sorted(map(str, proposal))) if isinstance(proposal, dict) else type(proposal).__name__}")
         operations = proposal["operations"]
-        minimum = 0 if allow_empty else 1
+        minimum = 0 if opts.allow_empty else 1
         if not isinstance(operations, list) or not minimum <= len(operations) <= MAX_DREAM_OPERATIONS:
             got = f"this one has {len(operations)}" if isinstance(operations, list) else f"got {type(operations).__name__}"
             raise SomniError(f"a dream proposal takes {minimum}-{MAX_DREAM_OPERATIONS} operations; {got}. "
                               "Keep the most useful ones")
         self.load()
-        operations = [self._mask_operation(operation, insisted is True) for operation in operations]
-        checks = checks or {}
-        operations = [{**op, "status": "uncertain"} if i in checks and checks[i]["verdict"] != "full" else op
+        operations = [self._mask_operation(operation, opts.insisted_all) for operation in operations]
+        operations = [{**op, "status": "uncertain"} if opts.verdict(i) and opts.verdict(i)["verdict"] != "full" else op
                       for i, op in enumerate(operations)]
-        proposal = {**proposal, "operations": operations}
-        usage = _usage(usage)
-        proposal_bytes = canonical(proposal).encode("utf-8")
+        opts = replace(opts, usage=_usage(opts.usage))
+        proposal_bytes = canonical({**proposal, "operations": operations}).encode("utf-8")
         if len(proposal_bytes) > MAX_INPUT_BYTES:
             raise SomniError("dream proposal exceeds byte limit")
         with self._locked():
             self._load_locked()
-            if snapshot is None and self.state["phase"] != "closed":
-                raise SomniError("dreaming is offline-only; close the subject session first")
-            if snapshot is not None:
-                if type(snapshot) is not int or not 0 < snapshot <= self.state["transcript_count"]:
-                    raise SomniError(f"snapshot must be a transcript count in 1..{self.state['transcript_count']}")
-            if self.state["dream_count"] >= self._limit("max_dream_passes"):
-                raise SomniError("dream pass limit reached; seal the bounded attempt")
-            records = self._records_by_id
-            if snapshot is not None:
-                # Evidence is limited to the snapshot: records after H do not exist for this pass.
-                self._records_by_id = _Horizon({r["id"]: r for r in self.transcript[:snapshot]})
-                self._records_by_id.horizon = self.transcript[snapshot - 1]["id"]
-            self._image_downgrades = [] if lenient_images else None
-            try:
-                prepared, next_claim, rejected = self._prepare_dream(operations, partial, viewed_images, actions)
-                downgrades = self._image_downgrades or []
-            finally:
-                self._records_by_id = records
-                self._image_downgrades = None
-            if not prepared and operations:
-                listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
-                raise AllRejected(f"nothing committed: all {len(operations)} operation(s) were rejected. {listed[:1500]}")
-            if check and rejected:  # attempts remain: let the dream fix the rejected operations instead of losing them
-                listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)
-                raise NothingCommitted(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
-                                  f"Fix them and resubmit the whole pass. {listed[:1500]}")
-            if dry:
+            self._check_pass_allowed(opts)
+            prepared, next_claim, rejected, downgrades = self._simulate_pass(operations, opts)
+            self._refuse_if_rejected(operations, prepared, rejected, opts)
+            if opts.dry:
                 return None
             refused = {r["index"] for r in rejected}  # every other operation prepared exactly one change, in order
             kept = [i for i in range(len(operations)) if i not in refused]
-            checked = {body["id"]: checks[i] for i, (op, body) in zip(kept, prepared) if op == "add" and i in checks}
+            added = [(i, body) for i, (op, body) in zip(kept, prepared) if op == "add"]
             # Sleep prunes: a night pass forgets old raw detail. It lists each stub's hash, then the stubs are written.
-            night = snapshot is None and (actions or {}).get("author", "dream") == "dream"
-            forget = self._plan_forgetting(prepared) if night and forgetting else {}
-            self._commit_dream(proposal_bytes, prepared, next_claim, rejected,
-                               author=(actions or {}).get("author", "dream"), snapshot=snapshot, usage=usage, shown=shown,
-                               backlog=backlog, redreamed=redreamed, checks=checked, strict=strict,
-                               insisted={body["id"] for op, body in prepared if op == "add" and (insisted is True or any(
-                                   item["ref"] in insisted for item in body["evidence"]))},
-                               personal_skipped=personal_skipped, personal_deferred=personal_deferred,
-                               personal_reviewed=personal_reviewed, downgrades=downgrades,
-                               forgot={str(seq): sha(stub) for seq, stub in forget.items()})
+            night = opts.snapshot is None and opts.author == "dream" and opts.forgetting
+            forget = self._plan_forgetting(prepared) if night else {}
+            self._commit_dream(proposal_bytes, prepared, next_claim, rejected, opts, author=opts.author,
+                               claim_checks={body["id"]: opts.verdict(i) for i, body in added if opts.verdict(i)},
+                               insisted_claims={body["id"] for _, body in added if opts.insisted_all or any(
+                                   item["ref"] in opts.insisted for item in body["evidence"])},
+                               downgrades=downgrades, forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             self._load_locked(force=True)
             if forget:
                 self._write_forgotten(forget)
@@ -180,6 +158,39 @@ class Dreams:
             if self.pages or os.path.isdir(self.store / VAULT_DIR):
                 self.write_vault()
             return self.dreams[-1]
+
+    def _check_pass_allowed(self, opts):
+        if opts.snapshot is None:
+            if self.state["phase"] != "closed":
+                raise SomniError("dreaming is offline-only; close the subject session first")
+        elif type(opts.snapshot) is not int or not 0 < opts.snapshot <= self.state["transcript_count"]:
+            raise SomniError(f"snapshot must be a transcript count in 1..{self.state['transcript_count']}")
+        if self.state["dream_count"] >= self._limit("max_dream_passes"):
+            raise SomniError("dream pass limit reached; seal the bounded attempt")
+
+    def _simulate_pass(self, operations, opts):
+        """Check every operation against the memory as this pass may see it: (changes, next claim, rejected, downgrades)."""
+        records = self._records_by_id
+        if opts.snapshot is not None:
+            # Evidence is limited to the snapshot: records after H do not exist for this pass.
+            self._records_by_id = _Horizon({r["id"]: r for r in self.transcript[:opts.snapshot]})
+            self._records_by_id.horizon = self.transcript[opts.snapshot - 1]["id"]
+        self._image_downgrades = [] if opts.lenient_images else None
+        try:
+            prepared, next_claim, rejected = self._prepare_dream(operations, opts.partial, opts.viewed_images, opts.actions)
+            return prepared, next_claim, rejected, self._image_downgrades or []
+        finally:
+            self._records_by_id = records
+            self._image_downgrades = None
+
+    @staticmethod
+    def _refuse_if_rejected(operations, prepared, rejected, opts):
+        listed = "; ".join(f"op {r['index']} ({_op_name(operations[r['index']])}): {r['reason']}" for r in rejected)[:1500]
+        if not prepared and operations:
+            raise AllRejected(f"nothing committed: all {len(operations)} operation(s) were rejected. {listed}")
+        if opts.check and rejected:  # attempts remain: let the dream fix the rejected operations instead of losing them
+            raise NothingCommitted(f"nothing committed: {len(rejected)} of {len(operations)} operation(s) were rejected. "
+                                   f"Fix them and resubmit the whole pass. {listed}")
 
     def _prepare_dream(self, operations, partial, viewed_images, actions):
         # Removing a broken wiki operation can expose another broken link or an
@@ -393,10 +404,10 @@ class Dreams:
             raise SomniError("unknown dream operation")
         return next_claim
 
-    def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, *, author="dream", snapshot=None, usage=None, shown=None,
-                      downgrades=(), forgot=None, backlog=False, merge=None, redreamed=(), insisted=(), checks=None, strict=False,
-                      personal_skipped=0, personal_deferred=(), personal_reviewed=()):
-        """Commit one pass. ``insisted`` holds the IDs of new claims the user said to keep anyway, ``checks`` {ID: verdict}. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
+    def _commit_dream(self, proposal_bytes, prepared, next_claim, rejected, opts=PassOptions(), *, author="dream",
+                      insisted_claims=(), claim_checks=None, downgrades=(), forgot=None, merge=None):
+        """Commit one pass. ``insisted_claims`` holds the IDs of new claims the user said to keep anyway, ``claim_checks``
+        {ID: verdict}. ``merge`` (somni/merge.py) is {"records": encoded imported records, "count", "head": the
         transcript after them, "bound" and "bound_head": where the pass reviewed through, "report": what it records}: the
         imported records, the claim changes and the pass are then one atomic commit."""
         words = [body for op, body in prepared if op == "action"]
@@ -426,13 +437,13 @@ class Dreams:
             note_seq += 1
             event = {"schema": SCHEMA, "seq": note_seq, "op": op, "at": at,
                      "prev_sha256": notes_head, **_salt(), **({"claim": body} if op == "add" else body),
-                     **({"insisted": True} if op == "add" and body["id"] in insisted else {}),
-                     **({"check": checks[body["id"]]} if checks and op == "add" and body["id"] in checks else {})}
+                     **({"insisted": True} if op == "add" and body["id"] in insisted_claims else {}),
+                     **({"check": claim_checks[body["id"]]} if claim_checks and op == "add" and body["id"] in claim_checks else {})}
             note_events.append(event)
             notes_head = sha(event)
         pass_number = self.state["dream_count"] + 1
-        count = self.state["transcript_count"] if snapshot is None else snapshot
-        head = self.state["transcript_head"] if snapshot is None else _record_hash(self.transcript[snapshot - 1])
+        count = self.state["transcript_count"] if opts.snapshot is None else opts.snapshot
+        head = self.state["transcript_head"] if opts.snapshot is None else _record_hash(self.transcript[opts.snapshot - 1])
         if merge is not None:
             count, head = merge["bound"], merge["bound_head"]
         dream = {"schema": SCHEMA, "seq": pass_number, "transcript_count": count, "at": at,
@@ -449,34 +460,34 @@ class Dreams:
             dream["operation_count"] += len(words)
         if author != "dream":
             dream["author"] = author
-        if snapshot is not None and backlog:
+        if opts.snapshot is not None and opts.backlog:
             dream["backlog"] = True  # one pass of a backlog: it reviewed records up to its snapshot only
-        elif snapshot is not None:
+        elif opts.snapshot is not None:
             dream["live"] = True  # a daydream: committed while recording continued past its snapshot
         if downgrades:
             dream["image_downgrades"] = list(downgrades)
-        if personal_skipped:
-            dream["personal_skipped"] = personal_skipped
-        if personal_deferred:
-            dream["personal_deferred"] = sorted(personal_deferred)
-        if personal_reviewed:
-            dream["personal_reviewed"] = sorted(personal_reviewed)
-        if skipped or redreamed:
-            dream["privacy"] = _privacy_module().fingerprint(dream["salt"], strict=strict)
+        if opts.personal_skipped:
+            dream["personal_skipped"] = opts.personal_skipped
+        if opts.personal_deferred:
+            dream["personal_deferred"] = sorted(opts.personal_deferred)
+        if opts.personal_reviewed:
+            dream["personal_reviewed"] = sorted(opts.personal_reviewed)
+        if skipped or opts.redreamed:
+            dream["privacy"] = _privacy_module().fingerprint(dream["salt"], strict=opts.strict)
         if skipped:
             dream["skipped"] = skipped  # sensitive details left out: the record and the kind, never the detail
             dream["operation_count"] += len(skipped)
             if news := sorted({body["kind"] for body in skipped if (body["ref"], body["kind"]) not in known
                                and body["ref"] not in kept}):
                 dream["skipped_new"] = news  # what the user hasn't been told about yet
-        if redreamed:
-            dream["redreamed"] = sorted(redreamed)
+        if opts.redreamed:
+            dream["redreamed"] = sorted(opts.redreamed)
         if forgot:
             dream["forgot"] = forgot  # {seq: sha256 of the stub} for the records this night forgets
-        if usage:
-            dream["usage"] = usage  # what the dreaming model reported spending, up to this submission
-        if shown is not None:
-            dream["shown"] = sorted(shown)  # the memories the dreamer had in view (see trace.py)
+        if opts.usage:
+            dream["usage"] = opts.usage  # what the dreaming model reported spending, up to this submission
+        if opts.shown is not None:
+            dream["shown"] = sorted(opts.shown)  # the memories the dreamer had in view (see trace.py)
         if wiki_events:
             dream["page_operations"] = len(wiki_events)
             dream["operation_count"] += page_ops

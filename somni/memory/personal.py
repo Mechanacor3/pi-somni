@@ -183,7 +183,7 @@ def _personal_operation(memory, personal, op, snapshot):
 
 def _personal_pass(memory, personal, operations, project, rejected, options):
     """Commit accepted excerpts and claims together under one personal-store lock."""
-    checks, insisted = options.get("checks") or {}, options.get("insisted", ())
+    checks, insisted, all_insisted = options.get("checks") or {}, options.get("insisted", ()), options.get("insisted_all", False)
     with personal._locked():
         personal._load_locked()
         if personal.state["phase"] != "closed" or personal.state["dream_count"] >= personal._limit("max_dream_passes"):
@@ -194,7 +194,7 @@ def _personal_pass(memory, personal, operations, project, rejected, options):
                 op = _personal_operation(memory, personal, op, options.get("snapshot"))
                 if i in checks and checks[i]["verdict"] != "full":
                     op["status"] = "uncertain"
-                pending[i] = personal._mask_operation(op, insisted is True)
+                pending[i] = personal._mask_operation(op, all_insisted)
             except SomniError as exc:
                 rejected.append({"index": i, "reason": f"personal: {str(exc)[:290]}"})
         while pending:
@@ -226,11 +226,11 @@ def _personal_pass(memory, personal, operations, project, rejected, options):
             if options.get("dry"):
                 return {}
             checked = {body["id"]: checks[i] for i, (op, body) in zip(indexes, prepared) if op == "add" and i in checks}
-            allowed = True if insisted is True else {copies[r] for r in insisted if r in copies}
+            allowed = {copies[r] for r in insisted if r in copies}
             keep = {body["id"] for op, body in prepared if op == "add" and
-                    (allowed is True or any(item["ref"] in allowed for item in body["evidence"]))}
+                    (all_insisted or any(item["ref"] in allowed for item in body["evidence"]))}
             forget = personal._plan_forgetting(prepared) if options.get("forgetting", True) else {}
-            personal._commit_dream(proposal, prepared, next_claim, [], merge=imports, checks=checked, insisted=keep,
+            personal._commit_dream(proposal, prepared, next_claim, [], merge=imports, claim_checks=checked, insisted_claims=keep,
                                    forgot={str(seq): sha(stub) for seq, stub in forget.items()})
             personal._load_locked(force=True)
             if forget:
