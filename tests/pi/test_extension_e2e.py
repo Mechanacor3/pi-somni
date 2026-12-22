@@ -1437,6 +1437,31 @@ sys.exit(store.main())
                    if m.get("role") == "tool"]
         self.assertTrue(any("s3://stage-77" in text for text in results), results)
 
+    def test_a_damaged_keen_mind_archive_stops_neither_recording_nor_dreams(self):
+        self.pi.prompt("Anything new?")
+        self.pi.close()
+        store = self.work / ".pi" / "somni"
+        (store / "keen-mind").mkdir()
+        (store / "keen-mind" / "archive.sqlite").write_bytes(b"not a database " * 100)
+        plans = {**PLANS, "Dream pass.": [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {"op": "add", "status": "uncertain", "text": "Check for updates.", "evidence": [{"ref": "t000001"}]}]})})]]}
+        self.upstream.script = plan_script(plans)
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_KEEN_MIND": "1"})
+        self.pi.prompt("Still there?")
+        self.pi.prompt("And now?")
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.pi.close()
+        shown = " ".join(json.dumps(e) for e in self.pi.events if e.get("type") == "extension_ui_request")
+        self.assertIn("Keen Mind could not update its archive", shown)
+        self.assertIn("somni keen erase", shown)
+        memory = SomniMemory(store, "pi").load()
+        asked = [r["text"] for r in memory.transcript if r["source"] == "ordinary_observation"]
+        self.assertEqual(asked, ["USER: Anything new?", "USER: Still there?", "USER: And now?"])
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Check for updates."])
+        said = " ".join(json.dumps(e) for e in self.pi.events)
+        self.assertIn("Until it works again, no old record is forgotten.", said)
+
     def test_print_dream_keeps_personal_facts_in_the_project_when_personal_memory_is_off(self):
         self.pi.prompt("Anything new?")
         self.pi.close()

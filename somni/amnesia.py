@@ -135,7 +135,7 @@ def find(memory, query="", *, since=None, until=None, copies=()):
                 partial[node] = len(held)
     if since or until:
         low, high = since or "0000-00-00", until or "9999-99-99"
-        days = {r["id"]: S._local_day(r["at"]) for r in memory.transcript}
+        days = {r["id"]: S._local_day(r.get("at")) for r in memory.transcript}
         inside = lambda node: low <= (days.get(node) or node.partition(":")[2]) <= high  # noqa: E731
         dated = {node for node in texts if (node in days or node.startswith("journal:")) and inside(node)}
         says = {node: why for node, why in says.items() if node in dated} if query else {node: "from those days" for node in dated}

@@ -31,7 +31,7 @@ class Journal:
 
 
     def records_of_day(self, day):
-        return [r for r in self.transcript if _local_day(r["at"]) == day and not _is_erased(r)]
+        return [r for r in self.transcript if _local_day(r.get("at")) == day and not _is_erased(r)]
 
     def journal_day(self, day, budget=JOURNAL_DAY_BYTES):
         """What a journal pass reads: the day's records (whole, or evenly clipped when the day is long), the claims
@@ -63,7 +63,7 @@ class Journal:
             self._load_locked()
             today, last = _today(), {}
             for record in self.transcript:
-                day = _local_day(record["at"])
+                day = _local_day(record.get("at"))  # undated before 0.7
                 if day and day < today and not _is_erased(record):
                     last[day] = record["seq"]
             out = []

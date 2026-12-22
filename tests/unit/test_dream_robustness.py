@@ -209,7 +209,6 @@ class DreamRobustness(unittest.TestCase):
         self.assertEqual(_fault(damaged.exception), "somni_bug")
 
     def test_the_failure_log_is_bounded_and_keeps_counting(self):
-        from unittest.mock import patch
         with patched("MAX_FAILURES_BYTES", 2000):
             for _ in range(40):
                 self.request("dream_failure", {"cause": "provider_error", "kind": "dream", "detail": "x" * 40}, set())

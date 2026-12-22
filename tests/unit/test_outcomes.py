@@ -2,7 +2,6 @@
 """Outcomes: evidence from outside the agent, recorded afterwards, paired with the agent report it judges."""
 import base64
 import io
-import json
 import os
 import pathlib
 import subprocess

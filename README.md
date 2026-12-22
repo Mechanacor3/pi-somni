@@ -46,13 +46,15 @@ These work together in interactive Pi. Only list projects you want to read toget
 
 Somni records each session and consolidates it offline ("dreaming") into layers:
 
-1. **Transcript**: a hash-chained, append-only record of what the agent saw (prompts, bounded tool results,
+1. **Transcript**: a hash-chained record of what the agent saw (prompts, bounded tool results,
    screenshots) and said.
 2. **Claims**: short notes, each citing transcript records. A `verified` claim quotes each record exactly, or cites a
    stored image, and the store checks it.
 3. **Wiki**: pages that gather one subject, cite claims inline and link each other. Every link must resolve. Somni
    renders the wiki as a markdown vault that works in Obsidian or as a GitLab or GitHub wiki.
-4. **Dreams**: passes that correct, add, retract, merge or promote claims and write pages. History is never deleted.
+4. **Dreams**: passes that correct, add, retract, merge or promote claims and write pages. A claim that is
+   corrected or updated stays as history. Old raw records fade to short stubs, as [Memory over time](docs/memory-over-time.md)
+   explains, and `somni amnesia` erases what you ask it to.
 
 Before each turn, Somni injects a small memory index (4 KiB by default) ranked against your prompt, so the agent starts
 with what is most relevant. The design follows Anthropic's essay
@@ -175,7 +177,8 @@ What Somni adds:
 - **No dangling links.** Every link must resolve at the end of its pass. The essay lists links
   to not-yet-created pages as a failure mode.
 - **Checked evidence.** Every claim must cite transcript records, and `verified` claims must quote
-  them exactly or cite a stored image, which the store checks. History is hash-chained and append-only.
+  them exactly or cite a stored image, which the store checks. Records are
+  hash-chained, so a change made behind Somni's back shows.
 - **Hard size bounds** on every layer.
 - **Dream passes that resubmit** after a rejected operation, and log what the last attempt still rejects.
 - **Deterministic recall.**

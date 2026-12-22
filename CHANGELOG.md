@@ -1,5 +1,24 @@
 # Release notes
 
+## 0.14.1 (unreleased)
+
+- **A broken Keen Mind archive no longer stops Somni.** With Keen Mind on, a damaged or locked archive, or a Python whose
+  SQLite has no full-text search, ended the backend at session start, and recording with it. Now the session goes on and
+  you are told what is wrong and what to do.
+- **...and no longer costs you the original words.** A night dream ignored that error and forgot old records that had
+  never been archived. Until the archive works again, nights now
+  [forget nothing](docs/keen-mind.md#if-the-archive-cant-be-used), and say so.
+- **Fewer false alarms.** A request that Keen Mind or an action word refused on purpose, such as an unknown record ID, was
+  logged as a fault in Somni. It is a plain refusal again.
+- **Journals for old memories.** In a memory begun before 0.7, whose first records carry no date, the journal, the
+  timeline and `somni amnesia --since` stopped with an error. Undated records now simply belong to no day.
+- **The daydream notice shows** when a daydream finishes just as you send a prompt. It could be blanked before.
+- **For developers.** `somni/store.py` is split into [`somni/memory`](somni/memory/__init__.py), one module per part; the
+  command line and `from somni.store import ...` work as before, and stores are unchanged. Tests are sorted by
+  [what they cost](EVALUATION.md#verification-tests): `python3 tests/run.py` is free and takes well under a minute.
+  The free tests now also run on Python 3.10, and the extension is type-checked against Pi.
+- The known limitations of 0.14.0 below still apply.
+
 ## 0.14.0 (2026-12-16)
 
 - **[Keen Mind](docs/keen-mind.md): exact recall, off by default.** Turn on `keen_mind.enabled` in your own config and

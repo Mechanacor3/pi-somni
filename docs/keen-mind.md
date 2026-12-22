@@ -6,7 +6,7 @@ you want.
 
 Sometimes you need the exact words back: the URL you pasted last month, a version number, the precise wording of an error.
 Keen Mind keeps the original words of your records in an archive beside the store, so the agent can read a forgotten record
-again in full. It changes nothing about what Somni remembers or forgets.
+again in full. What Somni remembers and forgets stays the same.
 
 ## Turning it on
 
@@ -39,6 +39,13 @@ can be read again.
 The archive is `keen-mind/archive.sqlite` next to each store's `somni-v1/` folder: one for the project, one for your
 personal memory if it's on. Only you can read it (mode 600). Keep it out of Git as you would the store; `/somni-doctor` warns
 if it isn't ignored.
+
+## If the archive can't be used
+
+The disk may be full, another process may hold the archive locked, or the file may be damaged. Your session goes on
+recording. Nights go on dreaming but forget nothing until the archive works again, so no original is lost in between; the
+dream's closing message and `/somni-doctor` say what is wrong. If the file is damaged, `somni keen erase` deletes it and the
+next sync starts a new one. The originals of records Somni had already forgotten were only in the old one, so try a backup first.
 
 ## Asking for exact words
 

@@ -204,3 +204,8 @@ screenshot bytes. It uses a local Pi when you name one, else the test image:
 PI_PLUGIN_E2E_BINARY="$(command -v pi)" python3 tests/run.py pi
 docker build -t pi-plugin-e2e:pi-1.5.2 tests/pi && python3 tests/run.py pi
 ```
+
+`tests/pi/typecheck.sh` checks the extension's types against the Pi installed with npm.
+
+`tests/unit/test_golden.py` plays a project's life through every backend method and compares each answer with a recorded
+file. After a change you meant, record it again with `python3 -m tests.unit.test_golden --accept` and review the diff.

@@ -129,6 +129,25 @@ class JournalTest(unittest.TestCase):
             S.SomniMemory._validate_page({"op": "page", "slug": "journal/notes", "title": "x", "body": "y",
                                           "claims": []}, {}, {})
 
+    def test_records_from_before_they_were_dated_belong_to_no_day(self):
+        """A memory begun before 0.7 has them. The journal, the timeline and amnesia by day used to stop at the first."""
+        from somni import amnesia, timeline
+        log, state = self.memory.store / "transcript.jsonl", self.memory.store / "state.json"
+        records, head = [json.loads(line) for line in log.read_text().splitlines()], S.ZERO_HASH
+        del records[0]["at"]
+        for record in records:
+            record["prev_sha256"] = head
+            head = S._record_hash(record)
+        log.write_text("".join(S.canonical(record) + "\n" for record in records))
+        state.write_text(json.dumps({**json.loads(state.read_text()), "transcript_head": head}))
+        with Clock("2026-11-28T12:00:00Z"):
+            self.assertEqual([day["date"] for day in self.memory.journal_days()], ["2026-11-27"])
+            self.assertEqual(len(self.memory.journal_day("2026-11-27")["records"]), 2)
+            found = amnesia.find(self.memory.load(), since="2026-11-27", until="2026-11-27")
+            self.assertEqual({item["id"] for item in found["says"] if item["id"].startswith("t")}, {"t000002", "t000003"})
+            shown = timeline.read({"project": self.workspace}, "2026-11-20", "2026-11-28", "")
+            self.assertEqual((sorted(shown["days"]), shown["warnings"]), (["2026-11-27", "2026-11-28"], []))
+
     def test_an_edited_entry_breaks_the_chain(self):
         self.write("2026-11-27", "Docs moved [t000002].")
         path = self.workspace / S.STORE_DIR / "journal.jsonl"

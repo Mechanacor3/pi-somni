@@ -44,7 +44,7 @@ def read(stores, first, last, query):
             memory = S.SomniMemory(workspace, subject).load()
             latest = {}
             for r in memory.transcript:
-                day = S._local_day(r["at"])
+                day = S._local_day(r.get("at"))
                 if first <= day <= last and name != "personal" and not S._is_erased(r):
                     latest[day] = r["seq"]
             for day in sorted(set(memory.journal) | set(latest)):

@@ -6,8 +6,9 @@ Engineering, 2026-11-06, https://www.anthropic.com/research/components-of-agent-
 
 Layers (all under `<workspace>/somni-v1/`):
 
-  transcript.jsonl  canonical, hash-chained, append-only record of what the agent
-                    saw (observations, tool results) and said (its own output).
+  transcript.jsonl  canonical, hash-chained record of what the agent saw (observations,
+                    tool results) and said (its own output). Old records fade to stubs
+                    that keep the original's hash; `somni amnesia` erases on request.
   segments/         sealed, immutable older parts of the transcript, notes and dream
                     logs; each chain runs on across its segments into the live file.
   notes.jsonl       agent-authored claims.  Every claim cites transcript records;
@@ -28,9 +29,13 @@ Layers (all under `<workspace>/somni-v1/`):
                     transcript head it reviewed.
 
 `inject` renders a small index of pages and claims ranked for the current prompt;
-`recall` and `recall_pages` retrieve full claims and pages. The store is stdlib-only, makes no
-network calls, and reads nothing outside its workspace.  A trusted adapter must
-append only text the agent itself already saw or produced.
+`recall` and `recall_pages` retrieve full claims and pages. The store is stdlib-only.  It works
+in its workspace and, when personal memory is on, in the personal one; the network is used
+only if you set an embeddings endpoint.  A trusted adapter must append only text the agent
+itself already saw or produced.
+
+This file is the entry point: the command line, and the names other code imports.  The
+memory itself is in somni/memory, one module per part.
 """
 
 import pathlib
