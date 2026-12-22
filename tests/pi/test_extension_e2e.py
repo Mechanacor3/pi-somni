@@ -1326,13 +1326,12 @@ class SomniPiEndToEnd(unittest.TestCase):
     def test_a_fault_in_somni_is_logged_as_one_even_when_the_backend_dies(self):
         # A stand-in for Python runs the real store, except that one kind of request goes wrong.
         shim = self.work / "faulty.py"
-        shim.write_text("""import importlib.util, os, sys
+        shim.write_text("""import os, sys
 path, sys.argv = sys.argv[3], sys.argv[3:]
-spec = importlib.util.spec_from_file_location("store", path)
-store = sys.modules["store"] = importlib.util.module_from_spec(spec)
 sys.path.insert(0, os.path.dirname(os.path.dirname(path)))
-spec.loader.exec_module(store)
-real = store._handle_request
+from somni import store
+from somni.memory import backend
+real = backend._handle_request
 def faulty(memory, method, *args, **options):
     if method == "dream":
         raise KeyError("a defect while saving")
@@ -1341,7 +1340,7 @@ def faulty(memory, method, *args, **options):
     if method == "recall":
         raise FileNotFoundError("the disk went away")
     return real(memory, method, *args, **options)
-store._handle_request = faulty
+backend._handle_request = faulty
 sys.exit(store.main())
 """)
         python = self.work / "python"

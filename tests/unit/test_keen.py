@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import amnesia as A  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 from somni import keen as K  # noqa: E402
 from somni import store as S  # noqa: E402
 from somni.store import SomniMemory  # noqa: E402
@@ -50,7 +51,7 @@ class KeenTest(unittest.TestCase):
         return self.record(DAY0, *texts, source="ordinary_observation")
 
     def forget(self):
-        with patch.object(S, "FORGET_KEEP_RECORDS", 2):
+        with patched("FORGET_KEEP_RECORDS", 2):
             self.record(DAY40, "today 1", "today 2", "today 3")
             self.night(DAY40)
         return self.m.load()

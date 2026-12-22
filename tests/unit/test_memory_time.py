@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import config as C  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 from somni import dream as dm  # noqa: E402
 from somni import store as S  # noqa: E402
 from somni.store import SomniError, SomniMemory, _recent  # noqa: E402
@@ -198,7 +199,7 @@ class TimeTest(unittest.TestCase):
 
     def test_a_night_dream_forgets_old_reviewed_records_but_keeps_their_quotes_and_chain(self):
         refs = self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 2):
+        with patched("FORGET_KEEP_RECORDS", 2):
             self.record(DAY40, "today 1", "today 2", "today 3")
             self.night(DAY1)  # too soon: nothing is 30 days old yet
             self.assertEqual(self.reload().forgotten_counts()["records"], 0)
@@ -220,7 +221,7 @@ class TimeTest(unittest.TestCase):
 
     def test_forgetting_respects_its_setting_live_passes_and_the_newest_records(self):
         self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 1):
+        with patched("FORGET_KEEP_RECORDS", 1):
             with patch.dict(os.environ, {"SOMNI_FORGET_AFTER_DAYS": "0"}):
                 self.night(DAY90)
             self.assertEqual(self.reload().forgotten_counts()["records"], 0)
@@ -258,7 +259,7 @@ class TimeTest(unittest.TestCase):
             self.m.set_phase("closed")
             self.m.dream({"schema": 1, "operations": [{"op": "define_action", "source": CANCEL, "tests": TESTS}]},
                          actions=ON)
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0):
+        with patched("FORGET_KEEP_RECORDS", 0):
             self.night(DAY90)
         memory = self.reload()
         self.assertEqual([r["id"] for r in memory.transcript if "forgotten" in r], ["t000004"])
@@ -276,7 +277,7 @@ class TimeTest(unittest.TestCase):
                               tool_ok=True)
             self.m.record("tool_result", "unrelated " * 60)
             self.m.set_phase("closed")
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0), at(DAY90):
+        with patched("FORGET_KEEP_RECORDS", 0), at(DAY90):
             self.m.dream({"schema": 1, "operations": [{"op": "define_action", "source": CANCEL, "tests": TESTS}]},
                          actions=ON)
         memory = self.reload()
@@ -290,7 +291,7 @@ class TimeTest(unittest.TestCase):
             self.m._seal("transcript.jsonl")
         self.record(DAY40, "after the seal")
         before = self.m.load().state["segments"]["transcript.jsonl"][0]["file"]
-        with patch.object(S, "FORGET_KEEP_RECORDS", 1):
+        with patched("FORGET_KEEP_RECORDS", 1):
             self.night(DAY40)
         memory = self.reload()
         [segment] = memory.state["segments"]["transcript.jsonl"]
@@ -304,7 +305,7 @@ class TimeTest(unittest.TestCase):
     def test_an_unusable_forgetting_value_keeps_every_record(self):
         # Forgetting can't be undone: "off" or a typo must not fall back to the 30-day default.
         self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0):
+        with patched("FORGET_KEEP_RECORDS", 0):
             for value in ("off", "never", "false", "30 days", "nan", "-1"):
                 with patch.dict(os.environ, {"SOMNI_FORGET_AFTER_DAYS": value}):
                     self.night(DAY90)
@@ -330,7 +331,7 @@ class TimeTest(unittest.TestCase):
 
     def test_the_night_pass_lists_each_stub_so_an_edited_stub_is_caught(self):
         refs = self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0):
+        with patched("FORGET_KEEP_RECORDS", 0):
             self.night(DAY40)
         memory = self.reload()
         listed = memory.dreams[-1]["forgot"]
@@ -349,7 +350,7 @@ class TimeTest(unittest.TestCase):
         # A dream can read any record (somni_search), so tonight's claims may quote a record forgotten tonight.
         refs = self.old_day()
         self.record(DAY40, "today 1", "today 2", "today 3")
-        with patch.object(S, "FORGET_KEEP_RECORDS", 2), at(DAY40):
+        with patched("FORGET_KEEP_RECORDS", 2), at(DAY40):
             self.dream({"op": "add", "text": "Log line 4 exists.", "status": "verified", "salience": 3,
                         "evidence": [{"ref": refs[4], "quote": "Day-zero log line 4"}]})
         memory = self.reload()
@@ -359,7 +360,7 @@ class TimeTest(unittest.TestCase):
 
     def test_stubs_that_would_lose_a_quote_or_break_the_store_are_not_written(self):
         self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0), at(DAY40):
+        with patched("FORGET_KEEP_RECORDS", 0), at(DAY40):
             planned = self.m.load()._plan_forgetting()
         bad = {**planned[2], "text": "[forgotten 2026-02-10] nothing quoted"}
         with self.m._locked():
@@ -373,7 +374,7 @@ class TimeTest(unittest.TestCase):
 
     def test_one_night_forgets_at_most_a_bounded_number_of_records(self):
         self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0), patch.object(S, "FORGET_PER_PASS", 2):
+        with patched("FORGET_KEEP_RECORDS", 0), patched("FORGET_PER_PASS", 2):
             self.night(DAY40)
             self.assertEqual([r["id"] for r in self.reload().transcript if "forgotten" in r], ["t000001", "t000002"])
             self.night(DAY40)
@@ -388,7 +389,7 @@ class TimeTest(unittest.TestCase):
 
     def test_a_tampered_stub_fails_verification(self):
         self.old_day()
-        with patch.object(S, "FORGET_KEEP_RECORDS", 0):
+        with patched("FORGET_KEEP_RECORDS", 0):
             self.night(DAY40)
         path = self.ws / "somni-v1/transcript.jsonl"
         lines = path.read_text().splitlines()

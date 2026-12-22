@@ -206,7 +206,7 @@ class Resolution(unittest.TestCase):
 class SchemaCoverage(unittest.TestCase):
     def test_every_variable_the_code_reads_is_a_setting_or_env_only(self):
         used = set()
-        for path in [ROOT / "extensions" / "somni.ts", *sorted((ROOT / "somni").glob("*.py"))]:
+        for path in [ROOT / "extensions" / "somni.ts", *sorted((ROOT / "somni").rglob("*.py"))]:
             used |= set(re.findall(r"SOMNI_[A-Z_]+", path.read_text()))
         used -= {"SOMNI_VERSION"}  # a Python constant, not a variable
         known = set(C.BY_ENV) | set(C.ENV_ONLY)
@@ -215,7 +215,7 @@ class SchemaCoverage(unittest.TestCase):
 
     def test_the_backend_receives_every_variable_the_store_reads(self):
         # Pi starts the backend with a bare environment, so a setting the store reads must be passed by name.
-        store = (ROOT / "somni" / "store.py").read_text()
+        store = "\n".join(path.read_text() for path in sorted((ROOT / "somni" / "memory").glob("*.py")))
         read = set(re.findall(r'os\.environ\.get\("(SOMNI_[A-Z_]+)"', store))
         read |= set(re.findall(r'_env_number\("(SOMNI_[A-Z_]+)"', store))
         passed = set(re.findall(r'"(SOMNI_[A-Z_]+)"', re.search(r"STORE_ENV = \[([^\]]*)\]",

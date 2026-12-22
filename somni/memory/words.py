@@ -1,0 +1,362 @@
+"""Action words: their proposals, runs, files and place in the index."""
+
+import json
+import os
+import re
+
+from .constants import (
+    ACTIONS_DIR, ACTION_TOOLS_FILE, MAX_ACTION_FILE_BYTES, MAX_ACTION_TOOLS, MAX_ACTION_TOOL_SCHEMA_BYTES,
+    MAX_DREAM_OPERATIONS, SCHEMA, SOMNI_VERSION,
+)
+from .errors import SomniError
+from .files import _no_symlink, _write_text_atomic
+from .ranking import _bm25, _terms
+from .siblings import _action_module
+
+
+def _word_stamp(memory, args):
+    """{source, somni} for a word's own result record: which version of the word, on which Somni, made this run."""
+    A = _action_module()
+    match = A.RECORD.match(args.get("text", "")) if isinstance(args.get("text"), str) else None
+    word = memory.load().action_words().get(match[1]) if match else None
+    return {"source": A.source_hash(word["source"]), "somni": SOMNI_VERSION} if word else None
+
+
+def _word_result(text, match):
+    """(args, result text, parsed result or None) of a recorded `TOOL name(args) -> result` line."""
+    try:
+        args, end = json.JSONDecoder().raw_decode(text, match.end())
+        body = text[end + 5:] if text.startswith(") -> ", end) else text[end:]
+    except ValueError:
+        args, body = None, text[match.end():]
+    try:
+        value = json.loads(body)
+    except ValueError:
+        value = None
+    return args, body, value
+
+
+class Words:
+    def _prepare_action(self, operation, words, actions):
+        A = _action_module()
+        kind = operation["op"]
+        try:
+            if kind == "retire_action":
+                body = A.check_retire(operation, words)
+                if actions.get("author") != "human":  # a human deleting the file needs no evidence
+                    self._check_retire_evidence(body, words[body["name"]])
+                del words[body["name"]]
+                return {"op": "retire", **body}
+            if kind == "define_action":
+                if set(operation) != {"op", "source", "tests"}:
+                    raise SomniError("define_action needs exactly source and tests")
+                source, tests, replacing = A.normalize(operation["source"]), operation["tests"], None
+            else:
+                if not {"op", "source"} <= set(operation) <= {"op", "source", "tests"}:
+                    raise SomniError("revise_action needs source and optionally tests")
+                source = A.normalize(operation["source"])
+                replacing = A.parse(source)["name"]
+                if replacing not in words:
+                    raise SomniError(f"revise_action targets unknown action word {replacing}")
+                tests = operation.get("tests", words[replacing]["tests"])
+            word, dropped = A.build(source, tests, self._records_by_id, words, allow=actions.get("allow"),
+                                    reserved=set(actions.get("reserved", ())), replacing=replacing,
+                                    lenient=actions.get("author") == "human",
+                                    catalog=A.namespace(self.action_tool_catalog(), words))
+        except (ValueError, TypeError, KeyError, RecursionError) as exc:
+            raise SomniError(str(exc)[:600]) from exc
+        words[word["name"]] = word
+        return {"op": "define" if replacing is None else "revise", **word,
+                **({"dropped_tests": dropped} if dropped else {})}
+
+    def action_words(self):
+        """The current lexicon: define/revise/retire events from every committed pass, in order."""
+        return _action_module().fold(event for dream in self.dreams for event in dream.get("actions", ()))
+
+    def record_action_tools(self, tools):
+        """Remember the tools a recording session can call, so later dreams (which may run
+        without those tools, e.g. without an MCP server) can write words for them."""
+        A = _action_module()
+        A.require(isinstance(tools, list) and len(tools) <= MAX_ACTION_TOOLS, f"at most {MAX_ACTION_TOOLS} tools")
+        catalog = self._read_action_tools()
+        seen = {}
+        for tool in tools:
+            A.require(isinstance(tool, dict) and isinstance(tool.get("name"), str)
+                      and re.fullmatch(r"[A-Za-z_][\w.-]{0,127}", tool["name"]), "each tool needs a valid name")
+            if tool["name"].startswith(A.RESERVED_PREFIX):
+                continue
+            schema = tool.get("parameters") if isinstance(tool.get("parameters"), dict) else {}
+            if A.size(schema) > MAX_ACTION_TOOL_SCHEMA_BYTES:
+                schema = {"omitted": f"schema over {MAX_ACTION_TOOL_SCHEMA_BYTES} bytes"}
+            description = tool.get("description") if isinstance(tool.get("description"), str) else ""
+            seen[tool["name"]] = {"description": " ".join(description.split())[:A.MAX_DESCRIPTION],
+                                  "parameters": schema}
+        if all(catalog.get(name) == entry for name, entry in seen.items()):
+            return len(catalog)
+        # The latest declaration wins; the least recently declared tools fall off first.
+        merged = {name: entry for name, entry in catalog.items() if name not in seen} | seen
+        merged = dict(list(merged.items())[-MAX_ACTION_TOOLS:])
+        _write_text_atomic(self.store / ACTION_TOOLS_FILE, json.dumps(merged, ensure_ascii=False, indent=1) + "\n")
+        return len(merged)
+
+    def _read_action_tools(self):
+        path = self.store / ACTION_TOOLS_FILE
+        try:
+            _no_symlink(path)
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def action_tool_catalog(self):
+        """Tools that task sessions could call: recorded declarations, plus any other tool
+        named in the transcript's tool results (without a schema).  Words are excluded."""
+        A = _action_module()
+        words = self.action_words()
+        catalog = {name: {**entry, "declared": True} for name, entry in self._read_action_tools().items()
+                   if isinstance(entry, dict) and name not in words}
+        for record in self.transcript:
+            match = record.get("source") == "tool_result" and A.RECORD.match(record.get("text", ""))
+            if match and match[1] not in catalog and match[1] not in words \
+                    and not match[1].startswith(A.RESERVED_PREFIX):
+                catalog[match[1]] = {"description": "", "parameters": {}, "declared": False}
+        return catalog
+
+    def word_runs(self, names, *, per_word=3, scan=4000):
+        """The most recent runs of each named word in the transcript, newest first.
+
+        A run of an older version of the word, or on an older Somni, is marked `stale` with the reason.
+        """
+        A = _action_module()
+        words = self.action_words()
+        recent = {name: [] for name in names}
+        for record in reversed(self.transcript[-scan:]):
+            match = record.get("source") == "tool_result" and A.RECORD.match(record.get("text", ""))
+            if not match or match[1] not in recent or len(recent[match[1]]) >= per_word:
+                continue
+            args, body, value = _word_result(record["text"], match)
+            # Convention: a word returns a top-level boolean `confirmed` when a read-back proved its effect (or not).
+            confirmed = value.get("confirmed") if isinstance(value, dict) else None
+            stale = self._run_staleness(record, words.get(match[1]))
+            recent[match[1]].append({"ref": record["id"], "ok": record.get("tool_ok") is not False, "args": args,
+                                     "result": body[:300], "confirmed": confirmed if isinstance(confirmed, bool) else None,
+                                     **({"calls": record["calls"]} if record.get("calls") else {}),
+                                     **({"stale": stale} if stale else {})})
+        return recent
+
+    @staticmethod
+    def _run_staleness(record, word):
+        """Why a word run no longer describes the current word on the current Somni, or None."""
+        stamp = record.get("word")
+        if not isinstance(stamp, dict):
+            return "unstamped run (recorded before runs carried versions)"
+        if word is not None and stamp.get("source") != _action_module().source_hash(word["source"]):
+            return "older source of this word"
+        if stamp.get("somni") != SOMNI_VERSION:
+            return f"older Somni ({stamp.get('somni')})"
+        return None
+
+    def _check_retire_evidence(self, body, word):
+        """A dream may retire a word for failing only on failures of its current source on the current Somni."""
+        runs = {run["ref"]: run for run in self.word_runs([body["name"]], per_word=64, scan=len(self.transcript))[body["name"]]}
+        failing = {ref: run for ref, run in runs.items() if not run["ok"] or run["confirmed"] is False}
+        current = {ref for ref, run in failing.items() if "stale" not in run}
+        cited = body.get("runs", [])
+        for ref in cited:
+            if ref not in runs:
+                raise SomniError(f"{ref} is not a recorded run of {body['name']}")
+        if cited:
+            if not current & set(cited):
+                why = "; ".join(f"{ref}: {runs[ref].get('stale') or 'it succeeded'}" for ref in cited)
+                raise SomniError(f"retire_action for {body['name']} cites no failing run of its current source on the current "
+                                  f"Somni ({why}). Those failures may be fixed already: revise the word, or keep it")
+        elif failing and not current:
+            raise SomniError(f"{body['name']}'s failed runs ({', '.join(sorted(failing))}) are all from older code "
+                              f"({runs[min(failing)].get('stale')}). Those failures may be fixed already: revise the word, "
+                              "keep it, or cite a failing run of the current version")
+        if not cited and current:
+            body["runs"] = sorted(current)[-8:]
+
+    def word_use(self, *, labels=50):
+        """How often the agent used its words: word calls (ok, failed, confirmed, unconfirmed), calls a word made,
+        and direct calls to the tools words wrap, in total and by run label (the most recent `labels`)."""
+        A = _action_module()
+        words = self.action_words()
+        names = set(words) | {event["name"] for dream in self.dreams for event in dream.get("actions", ())
+                              if isinstance(event.get("name"), str)}
+        if not names:
+            return None
+        wrapped = {tool for word in words.values() for tool in word["uses"]} - names
+        blank = {"word_calls": 0, "word_failed": 0, "confirmed": 0, "unconfirmed": 0, "calls_made_by_words": 0,
+                 "direct_calls_to_wrapped_tools": 0}
+        total, by_label = dict(blank), {}
+        results = [r for r in self.transcript if r.get("source") == "tool_result"]
+        nested = set()
+        for i, record in enumerate(results):
+            # Older records lack via_word; a word's timing list says how many of the records before it were its calls.
+            if record.get("calls") and not any("via_word" in r for r in results[max(0, i - len(record["calls"])):i]):
+                nested.update(range(max(0, i - len(record["calls"])), i))
+        for i, record in enumerate(results):
+            match = A.RECORD.match(record.get("text", ""))
+            if not match:
+                continue
+            name = match[1]
+            counts = [total, by_label.setdefault(record["run_label"], dict(blank))] if record.get("run_label") else [total]
+            if record.get("via_word") or i in nested:
+                key = "calls_made_by_words"
+            elif name in names:
+                key = "word_calls"
+            elif name in wrapped:
+                key = "direct_calls_to_wrapped_tools"
+            else:
+                continue
+            for count in counts:
+                count[key] += 1
+            if key != "word_calls":
+                continue
+            ok = record.get("tool_ok") is not False
+            _, _, value = _word_result(record["text"], match)
+            confirmed = value.get("confirmed") if isinstance(value, dict) else None
+            for count in counts:
+                count["word_failed"] += not ok
+                if ok and confirmed is True:
+                    count["confirmed"] += 1
+                elif ok and confirmed is False:
+                    count["unconfirmed"] += 1
+        calls = total["word_calls"] + total["direct_calls_to_wrapped_tools"]
+        return {**total, "word_share": round(total["word_calls"] / calls, 3) if calls else None,
+                "by_run_label": dict(list(by_label.items())[-labels:])}
+
+    def action_workbench(self, *, runs=3, scan=4000):
+        """What a dream needs to write or repair words: each word's tests, links, and recent runs."""
+        A = _action_module()
+        words = self.action_words()
+        recent = self.word_runs(words, per_word=runs, scan=scan)
+        out = {}
+        for name, word in words.items():
+            uses, used_by = A.dependencies(name, words)
+            out[name] = {"tests": word["tests"], "selftests": word.get("selftests", []), "uses_words": uses,
+                         "used_by": used_by, "runs": recent[name]}
+        return out
+
+    def write_action_files(self, events=None):
+        """Render words as editable files in somni-v1/actions/.
+
+        Words a pass changed are rewritten (all words when the folder is new).  Other files
+        get fresh generated headers (e.g. a new "used by") only when their source still
+        matches the stored word, so a human edit that has not been synced is never overwritten.
+        """
+        A = _action_module()
+        folder = self.store / ACTIONS_DIR
+        _no_symlink(folder)
+        words = self.action_words()
+        if not os.path.isdir(folder):
+            if not words:
+                return
+            os.mkdir(folder, 0o700)
+            events = [{"op": "define", "name": name} for name in words]
+        changed = set()
+        for event in events or ():
+            path = folder / f"{event['name']}.py"
+            if event["op"] == "retire":
+                if os.path.isfile(path):
+                    os.unlink(path)
+            elif event["name"] in words:
+                _write_text_atomic(path, A.render(words[event["name"]], words))
+                changed.add(event["name"])
+        for name, word in words.items():
+            path = folder / f"{name}.py"
+            if name in changed or path.is_symlink() or not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8")
+            fresh = A.render(word, words)
+            if text != fresh and A.source_of(text) == word["source"]:
+                _write_text_atomic(path, fresh)
+
+    def sync_action_files(self, *, reserved=(), allow=None):
+        """Record human edits to somni-v1/actions/ as a pass authored by "human".
+
+        A changed file revises its word, a new file defines one, and a deleted file
+        retires one.  Edits must pass the syntax policy; tests they break are dropped
+        and listed in the pass.  Returns the pass, or None when nothing changed.
+        """
+        A = _action_module()
+        self.load()
+        folder = self.store / ACTIONS_DIR
+        if not os.path.isdir(folder):
+            self.write_action_files()
+            return None
+        words = self.action_words()
+        operations = []
+        _no_symlink(folder)
+        for path in sorted(folder.glob("*.py")):
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ACTION_FILE_BYTES:
+                raise SomniError(f"{path.name} must be a regular file of at most {MAX_ACTION_FILE_BYTES} bytes")
+            source = A.source_of(path.read_text(encoding="utf-8"))
+            if path.stem not in words:
+                operations.append({"op": "define_action", "source": source, "tests": []})
+            elif source != words[path.stem]["source"]:
+                operations.append({"op": "revise_action", "source": source})
+        for name in sorted(words):
+            if not os.path.exists(folder / f"{name}.py"):
+                operations.append({"op": "retire_action", "name": name, "reason": "file deleted by a human"})
+        if not operations:
+            return None
+        return self.dream({"schema": SCHEMA, "operations": operations[:MAX_DREAM_OPERATIONS]}, partial=True,
+                          actions={"author": "human", "reserved": reserved, "allow": allow})
+
+    def _index_words(self, names, query, budget):
+        A = _action_module()
+        python = {kind: name for name, kind in A.ANNOTATIONS.items()}
+        lexicon = self.action_words()
+        words = [lexicon[name] for name in dict.fromkeys(names) if name in lexicon]
+        # Most relevant to the prompt first, then the words with the most recent evidence.
+        words.sort(key=lambda w: max(w.get("evidence") or [""]), reverse=True)
+        if query.strip():
+            scores = {id(w): score for score, w in
+                      _bm25([_terms(f"{w['name']} {w['name']} {w['description']}") for w in words], words, query)}
+            words.sort(key=lambda w: scores.get(id(w), 0), reverse=True)
+        lines = []
+        runs = self.word_runs([w["name"] for w in words], per_word=10)
+        # Agents tend to use words only when told to, so the section opens with an instruction, and names the
+        # words whose recent runs all succeeded (confirmed effects first).
+        reliable = []
+        for word in words:
+            done = runs[word["name"]]
+            if len(done) >= 2 and all(run["ok"] for run in done):
+                confirmed = sum(run["confirmed"] is True for run in done)
+                reliable.append((confirmed, len(done), word["name"],
+                                 f"{confirmed}/{len(done)} confirmed" if confirmed else f"{len(done)}/{len(done)} ok"))
+        reliable.sort(reverse=True)
+        best = "; most reliable: " + ", ".join(f"{name} ({score})" for _, _, name, score in reliable[:3]) if reliable else ""
+        intro = (f"You have {len(words)} learned action word{'s' if len(words) != 1 else ''}{best}. When one fits the "
+                 "next step, call it instead of making its tool calls one by one: it runs the whole sequence in one turn.\n")
+        for word in words[:5]:
+            declared = A.parse(word["source"])["params"]  # stored params are key-sorted; show the declared order
+            params = ", ".join(f"{key}: {python.get(kind, kind)}" for key, kind in declared.items())
+            evidence = word.get("evidence") or []
+            proof = f"; replays {evidence[0]}..{evidence[-1]}" if len(evidence) > 1 else \
+                f"; replays {evidence[0]}" if evidence else "; edited by a human, no tests"
+            used_by = A.dependencies(word["name"], lexicon)[1]
+            also = f"; used by {', '.join(used_by)}" if used_by else ""
+            # The run record keeps a word that works in use after an unrelated failure.
+            done = runs[word["name"]]
+            failed = sum(not run["ok"] for run in done)
+            yes = sum(run["ok"] and run["confirmed"] is True for run in done)
+            no = sum(run["ok"] and run["confirmed"] is False for run in done)
+            checked = f" ({yes} confirmed, {no} unconfirmed)" if yes or no else ""
+            record = (f"last {len(done)} run{'s' if len(done) != 1 else ''}: {len(done) - failed} ok{checked}, {failed} failed"
+                      + ("" if not failed else f" (latest {'ok' if done[0]['ok'] else 'failed'})")) if done else "not run yet"
+            line = (f"- word `{word['name']}({params})`: {word['description'][:200]} "
+                    f"({record}; a tool; calls {', '.join(word['uses'])}{proof}{also})\n")
+            size = len(line.encode("utf-8"))
+            if size > budget:
+                break
+            if not lines:
+                if size + len(intro.encode("utf-8")) > budget:
+                    break
+                lines.append(intro)
+                budget -= len(intro.encode("utf-8"))
+            lines.append(line)
+            budget -= size
+        return lines

@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from somni import store as S  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 from somni.store import SomniError, SomniMemory  # noqa: E402
 
 
@@ -17,9 +18,9 @@ class SegmentTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.ws = pathlib.Path(tmp.name)
-        patcher = mock.patch.object(S, "SEGMENT_BYTES", 4000)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        patcher = patched("SEGMENT_BYTES", 4000)
+        patcher.__enter__()
+        self.addCleanup(patcher.__exit__, None, None, None)
         self.m = SomniMemory.create(self.ws, "s", "l", "a")
 
     def fill(self, n, start=0):
@@ -78,7 +79,7 @@ class SegmentTest(unittest.TestCase):
         live = self.ws / "somni-v1" / "transcript.jsonl"
         before = live.read_bytes()
         real = os.ftruncate
-        with mock.patch.object(S.os, "ftruncate", side_effect=OSError("crash")):
+        with mock.patch("os.ftruncate", side_effect=OSError("crash")):
             with self.assertRaises(OSError):
                 self.m._seal("transcript.jsonl")
         self.assertEqual(live.read_bytes(), before)  # state already lists the segment; the live copy remains

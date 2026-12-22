@@ -402,8 +402,7 @@ def command_line(life):
 def live():
     """The whole life. Returns its log, then every file it left."""
     with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {
-            **{k: v for k, v in os.environ.items() if not k.startswith("SOMNI_")}, **SETTINGS}, clear=True), \
-            mock.patch.object(S, "FORGET_KEEP_RECORDS", 2):
+            **{k: v for k, v in os.environ.items() if not k.startswith("SOMNI_")}, **SETTINGS}, clear=True):
         root = pathlib.Path(folder).resolve()
         with at("2026-01-01T09:00:00Z"):
             life = Life(root)
@@ -444,7 +443,7 @@ class GoldenTest(unittest.TestCase):
 
     def test_the_script_calls_every_backend_method(self):
         called = {label.split(" as ")[0] for label, _ in json.loads(GOLDEN.read_text(encoding="utf-8"))["replies"]}
-        source = (ROOT / "somni" / "store.py").read_text(encoding="utf-8")
+        source = (ROOT / "somni" / "memory" / "backend.py").read_text(encoding="utf-8")
         body = source[source.index("def _handle_request("):source.index("def _action_try(")]
         methods = {name for line in re.findall(r"^    (?:el)?if (method .*)", body, re.M) for name in re.findall(r'"(\w+)"', line)}
         self.assertEqual(methods - called, set())

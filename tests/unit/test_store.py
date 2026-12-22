@@ -15,6 +15,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import store as layered  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 
 
 class SomniStoreTest(unittest.TestCase):
@@ -48,9 +49,8 @@ class SomniStoreTest(unittest.TestCase):
     def test_scheduled_verification_checks_after_access_count_and_time(self):
         ref = self.open_with_evidence()
         session = layered.SomniMemory(self.workspace, "subject-a", scheduled_verification=True)
-        with mock.patch.object(layered, "VERIFY_AFTER_ACCESSES", 2), mock.patch.object(
-            layered, "monotonic", return_value=100
-        ) as now, mock.patch.object(session, "_verify_locked", wraps=session._verify_locked) as audit:
+        with patched("VERIFY_AFTER_ACCESSES", 2), patched("monotonic", return_value=100) as now, \
+                mock.patch.object(session, "_verify_locked", wraps=session._verify_locked) as audit:
             session.load()
             session.record("agent_output", "Recorded through the verified snapshot.")
             claim = session.add_note("Inventory changed.", "verified", self.evidence(ref, "changed"))
@@ -201,7 +201,7 @@ class SomniStoreTest(unittest.TestCase):
                 raise OSError("interrupted")
             append(path, encoded)
 
-        with mock.patch.object(layered, "_append_encoded", side_effect=interrupt_wiki):
+        with patched("_append_encoded", side_effect=interrupt_wiki):
             with self.assertRaises(OSError):
                 self.memory.dream(proposal)
         reloaded = layered.SomniMemory(self.workspace, "subject-a").load()
@@ -301,7 +301,7 @@ class SomniStoreTest(unittest.TestCase):
     def test_claim_cap_applies_to_direct_notes_and_existing_logs(self):
         self.assertEqual(layered.MAX_CLAIMS, 512)
         ref = self.open_with_evidence()
-        with mock.patch.object(layered, "MAX_CLAIMS", 2):
+        with patched("MAX_CLAIMS", 2):
             self.memory.add_note("First claim.", "uncertain", self.evidence(ref))
             self.memory.add_note("Second claim.", "uncertain", self.evidence(ref))
             before = self.lineage_bytes()
@@ -309,13 +309,13 @@ class SomniStoreTest(unittest.TestCase):
                 self.memory.add_note("Overflow claim.", "uncertain", self.evidence(ref))
             self.assertEqual(self.lineage_bytes(), before)
             self.assertEqual(len(self.memory.load().claims), 2)
-            with mock.patch.object(layered, "MAX_CLAIMS", 1):
+            with patched("MAX_CLAIMS", 1):
                 with self.assertRaisesRegex(layered.MemoryError, "claim limit reached"):
                     layered.LayeredMemory(self.workspace, "subject-a").load()
 
     def test_multi_operation_dream_overflow_is_atomic(self):
         ref = self.open_with_evidence()
-        with mock.patch.object(layered, "MAX_CLAIMS", 3):
+        with patched("MAX_CLAIMS", 3):
             self.memory.add_note("First claim.", "uncertain", self.evidence(ref))
             self.memory.add_note("Second claim.", "uncertain", self.evidence(ref))
             self.memory.set_phase("closed")
@@ -356,7 +356,7 @@ class SomniStoreTest(unittest.TestCase):
         self.assertLess(len(layered._encode_log_record(first_event)), boundary)
         self.assertLess((self.memory.store / "transcript.jsonl").stat().st_size, boundary)
         before = self.lineage_bytes()
-        with mock.patch.object(layered, "MAX_LOG_BYTES", boundary):
+        with patched("MAX_LOG_BYTES", boundary):
             with self.assertRaisesRegex(layered.MemoryError, "notes.jsonl reached"):
                 self.memory.dream(proposal)
         self.assertEqual(self.lineage_bytes(), before)
@@ -369,7 +369,7 @@ class SomniStoreTest(unittest.TestCase):
         ref = self.open_with_evidence()
         claim = self.memory.add_note("Overbroad claim.", "uncertain", self.evidence(ref))
         self.memory.set_phase("closed")
-        with mock.patch.object(layered, "MAX_CLAIMS", 1):
+        with patched("MAX_CLAIMS", 1):
             before = self.lineage_bytes()
             with self.assertRaisesRegex(layered.MemoryError, "claim limit reached"):
                 self.memory.dream({"schema": 1, "operations": [{
@@ -511,8 +511,8 @@ class SomniStoreTest(unittest.TestCase):
         self.memory.add_note("Separate condition.", "uncertain", self.evidence(ref))
         self.assertEqual(sentinel.read_text(), "unchanged")
         self.assertFalse((self.memory.store / "psi.json").exists())
-        source = (ROOT / "somni" / "store.py").read_text()
-        self.assertNotIn("import memento", source)
+        for path in (ROOT / "somni").rglob("*.py"):
+            self.assertNotIn("import memento", path.read_text())
 
 
 if __name__ == "__main__":

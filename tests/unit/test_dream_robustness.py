@@ -10,6 +10,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni.store import SomniError, SomniMemory, _handle_request, _recent  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMInhkAAAJ/AT1GZIqVAAAAAElFTkSuQmCC"
 
@@ -209,7 +210,7 @@ class DreamRobustness(unittest.TestCase):
 
     def test_the_failure_log_is_bounded_and_keeps_counting(self):
         from unittest.mock import patch
-        with patch("somni.store.MAX_FAILURES_BYTES", 2000):
+        with patched("MAX_FAILURES_BYTES", 2000):
             for _ in range(40):
                 self.request("dream_failure", {"cause": "provider_error", "kind": "dream", "detail": "x" * 40}, set())
         status = self.m.status()["dream_failures"]

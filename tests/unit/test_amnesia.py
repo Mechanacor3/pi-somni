@@ -17,6 +17,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import amnesia as A  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 from somni import merge as M  # noqa: E402
 from somni import snapshot as N  # noqa: E402
 from somni import store as S  # noqa: E402
@@ -221,7 +222,7 @@ class AmnesiaTest(unittest.TestCase):
         self.assertEqual(path.read_bytes(), PNG)
 
     def test_an_old_message_without_a_salt_can_not_be_guessed_either(self):
-        with mock.patch.object(S, "_salt", dict):  # as before 0.12
+        with patched("_salt", dict):  # as before 0.12
             m = self.everywhere(skip=False)
             guess = S._record_hash(m.transcript[1])
             self.assertTrue(holding(m.store, guess))

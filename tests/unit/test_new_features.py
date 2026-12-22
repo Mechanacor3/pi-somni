@@ -12,6 +12,7 @@ from unittest.mock import patch
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import dream as dm  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 from somni.store import SomniError, SomniMemory, _recent  # noqa: E402
 
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMInhkAAAJ/AT1GZIqVAAAAAElFTkSuQmCC"
@@ -116,7 +117,7 @@ class FeatureTest(unittest.TestCase):
         first = memory.record("tool_result", "screenshot", images=[image],
                               context={"run_label": "task A", "tags": ["forest"]})
         # The budget is full after one image, but the same content can still be referenced.
-        with patch("somni.store.MAX_IMAGE_STORE_BYTES", len(base64.b64decode(PNG))):
+        with patched("MAX_IMAGE_STORE_BYTES", len(base64.b64decode(PNG))):
             second = memory.record("tool_result", "again", images=[image],
                                    context={"run_label": "task B", "tags": ["desert"]})
             missing = memory.record("tool_result", "oversized or disabled", images=[image], image_bytes=0)
