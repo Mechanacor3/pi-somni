@@ -1,9 +1,10 @@
 /**
  * Somni — layered memory with offline "dreaming" for Pi.
  *
- * All memory policy lives in somni/store.py (stdlib-only, tested offline).  This
- * extension is a thin adapter.  It is not a security boundary: run untrusted agents
- * in a container whose only writable mount is the Somni workspace.
+ * What is stored, checked, ranked and forgotten is decided in Python (somni/memory, stdlib-only, tested offline),
+ * reached through somni/store.py.  This file decides when things happen in a session and runs the model: dreams and
+ * daydreams, their prompts, budgets and retries, the tools and commands, and the notices.  It is not a security
+ * boundary: run untrusted agents in a container whose only writable mount is the Somni workspace.
  *
  * What it does in a session:
  *   - session_start: create the store if needed (SOMNI_WORKSPACE, default
@@ -105,6 +106,7 @@ const NOTE_PRIVACY = (process.env.SOMNI_PRIVACY_SECRETS === "keep" ? "The user a
 	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "") +
 	"When the user asks you to remember such a thing, call this tool with sensitive set to its kind: Pi asks them to confirm, " +
 	"and saves it if they do. ";
+/** The kinds of detail that stay out, as the user is told of them. Kept in step with KINDS in somni/privacy.py by a test. */
 const SENSITIVE: Record<string, string> = { health: "your health", money: "your money or an account number",
 	id: "an ID or membership number", belief: "religion or politics", sexuality: "your sexuality",
 	other_person: "someone else's private life", never: "something you marked as off limits" };
@@ -204,30 +206,22 @@ type MergeConflict = { from: string; detail: string; ours: { id: string; text: s
 type Recent = { records: TranscriptRecord[]; attachments: { ref: string; sha256: string; image: ImageContent }[];
 	reviewed_through?: string; personal_review?: string[]; claims?: RelatedClaim[]; through?: number; remaining?: number };
 
-/** How a dream should treat a record that disagrees with a claim. Kept in step with TIME_GUIDE in somni/dream.py. */
-const TIME_GUIDE = "Records are dated (the --- day --- lines). When a record disagrees with a claim, decide what happened. " +
-	"If the world changed, the claim was true until then: use update ({\"op\":\"update\",\"claim_id\":...} with the " +
-	"newer evidence), which keeps the old claim as history. If the claim was wrong all along, use correct or retract. " +
-	"Never leave two active claims that disagree; when both were true at different times, update the older one and say " +
-	"since when in the text. When two sources disagree and no record says the world changed or that one of them was " +
-	"wrong, that is a disagreement, not an update: keep one claim that gives both values, who or what said each, and " +
-	"that it is unsettled, until a record settles it. Facts often arrive in pieces: a name one day and what that " +
-	"person now does the next, a month and later the exact day, a list that grows. Plans and dates the user mentions " +
-	"(a deadline, a scheduled test, who owns a task now) are worth keeping too. When a record adds a piece to " +
-	"something a claim or another record holds, keep one claim with every piece (merge, or update the claim), not " +
-	"fragments. An uncertain claim is a hunch: a guess worth keeping while nothing contradicts it. Keep it worded " +
-	"as a guess with what it rests on; don't rewrite it into 'cause unknown' or drop what it guessed. Independent " +
-	"hints add up: when a record from a different source (another person, a file, a log or graph, a check in another " +
-	"session) bears on a hunch, correct the hunch (not update: the world didn't change) to cite it and say what it " +
-	"adds, and when two or more independent " +
-	"hints agree, say it is the likely answer and why. The same source again (repeated, forwarded, or the agent's " +
-	"own earlier guess) adds nothing: say whose word it is. A record against a hunch weakens it; one that disproves " +
-	"it corrects or retracts it. Keep each guess on its own subject: don't write general rules about how to treat " +
-	"guesses or uncertainty. Age is not doubt: never write 'verify before relying', 'may be stale' or 'check the files " +
-	"first' into a claim that nothing has contradicted. Date it instead ('as of 2026-01-12'); it stays the best " +
-	"information until a newer record changes it. ";
+/** What every dreamer is told, shared with the offline dreamer (somni/dream.py): somni/guides.md. */
+const GUIDES = readFileSync(resolve(HERE, "../somni/guides.md"), "utf8");
+function guide(name: string, values: Record<string, string> = {}) {
+	const words = GUIDES.split(`\n## ${name}\n`)[1].split("\n## ")[0].trim().split(/\s+/).join(" ") + " ";
+	return Object.entries(values).reduce((text, [key, value]) => text.replace(`{${key}}`, () => value), words);
+}
+/** How a dream should treat a record that disagrees with a claim. */
+const TIME_GUIDE = guide("time", { dates: "the --- day --- lines",
+	update: 'update ({"op":"update","claim_id":...} with the newer evidence), which keeps the old claim as history' });
+/** Lasting preferences of the user's, listed first in every index. */
+const STANDING_GUIDE = guide("standing");
+/** Keeps Somni's own machinery out of daytime memory. */
+const SELF_GUIDE = guide("self");
+/** How a dream should weigh outcomes from outside the agent. */
+const OUTCOME_GUIDE = guide("outcome");
 
-/** Lasting preferences of the user's, listed first in every index. Kept in step with STANDING_GUIDE in somni/dream.py. */
 /** Shown after the index. Without it the agent goes along with a question that takes an outdated memory for granted. */
 const CHECK_GUIDE = "Before you rely on something you remember, or on something the question takes for granted, check it against " +
 	"what you learned about the user later: a newer detail may mean it has quietly stopped being true. If so, say so and answer " +
@@ -237,15 +231,6 @@ const KEEN_GUIDE = " A record marked [forgotten …] keeps only its start: somni
 	"somni_exact with a query searches all of them, when you need an exact detail (a URL, a number, a name, the wording).";
 /** Ends what somni_recall returns in a session: claims are what dreams kept, and the rest is still in the transcript. */
 const RECALL_HINT = "\n\n(These are the memories dreams kept. If the answer isn't here, somni_search reads what was actually said.)";
-
-const STANDING_GUIDE = "Standing preferences: when the user says how they want work done in general (style, formatting, " +
-	"tools, conventions, how to report back; for example \"I like 2-space indents\" or \"always run the tests before you " +
-	"say it's done\"), or corrects the agent the same way more than once, add the claim with \"standing\": true, phrased " +
-	"as an instruction and citing the USER record where they said it. Standing claims head every session's index " +
-	"whatever the task, so the user needn't repeat them. Keep them for lasting preferences: not one-off requests (\"use " +
-	"4 spaces in this file\"), not facts about the project, and nothing about Somni itself. At most 12 can be active, so " +
-	"update or merge one rather than adding a near-duplicate. When the user changes a preference, update it (it stays " +
-	"standing); when it no longer applies, update it with \"standing\": false or retract it. ";
 
 /** Which store a lesson belongs in, when a personal store sits beside the project's. */
 // Mentioning disabled personal storage beside the privacy rules caused ordinary project facts
@@ -260,23 +245,6 @@ const SCOPE_GUIDE = "Two memories: this project's, and the user's personal memor
 	"that holds in any project: their preferences, how they like to work and be told things, facts about them. Lessons " +
 	"about this project, its code, tools and people stay here (leave scope out). Cite this project's records as usual. " +
 	"Quote just the personal detail. Somni copies those words into the personal memory. Use p: IDs for all personal claim targets and links. Never merge across scopes. ";
-
-/** Keeps Somni's own machinery out of daytime memory. Kept in step with SELF_GUIDE in somni/dream.py. */
-const SELF_GUIDE = "Somni's own machinery is not the user's work. Don't write claims about how dreams, action words or " +
-	"rpc.TOOL calls work: every dream gets those instructions fresh, and in the daytime they confuse the agent about " +
-	"which tools it has. If the user was configuring or building Somni, keep what they decided (a setting, a " +
-	"preference) and say in the claim that it is about the Somni memory tool. In a claim's text, never phrase rpc.* " +
-	"as a way to call a tool. This is about claims only: an action word's source still calls tools as rpc.TOOL(...), " +
-	"and a word for the user's own recurring work is worth defining even if it was first sketched while talking " +
-	"about Somni. ";
-
-/** How a dream should weigh outcomes from outside the agent. Kept in step with OUTCOME_GUIDE in somni/dream.py. */
-const OUTCOME_GUIDE = "OUTCOME records come from outside the agent, after the fact: a grader, CI or tests, a reviewer, the " +
-	"user. About whether something worked they outrank the agent's own reports and its counters; when they disagree, " +
-	"the outcome is right, and a claim about the result should cite the outcome (an exact quote from it can be " +
-	"verified). Each outcome shows the agent's report it judges. When the agent said it was done and the outcome says " +
-	"it failed, that pair is the most useful thing to learn from: write what the agent should have checked before " +
-	"reporting success, citing both records. ";
 
 /** Lines for `records` with a `--- YYYY-MM-DD ---` header wherever the day changes. */
 function withDays(records: TranscriptRecord[], render: (record: TranscriptRecord) => string) {
@@ -316,7 +284,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 	}).join("\n") + "\n\n";
 }
 type DreamResult = {
-	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number;
+	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number; transcript_count: number;
 	rejected?: { index: number; reason: string }[];
 	personal_skipped?: number; personal_deferred?: string[];
 	keen_problem?: string; // Keen Mind couldn't archive the originals, so this night forgot nothing
@@ -933,10 +901,13 @@ export default function (pi: ExtensionAPI) {
 		await showDreamStatus(ctx);
 	}
 
-	function submitCommand(ctx: ExtensionCommandContext, load: () => Promise<string | (TextContent | ImageContent)[] | undefined>,
+	async function submitCommand(ctx: ExtensionCommandContext, load: () => Promise<string | (TextContent | ImageContent)[] | undefined>,
 			kind: "dream" | "wiki" | "deepsleep" | "journal") {
 		const task = kind === "dream" && !DAYDREAM_CHILD ? dreamBacklog(ctx, load) : startDream(ctx, load, kind);
-		if (ctx.mode === "json" || ctx.mode === "print") return task;
+		if (ctx.mode === "json" || ctx.mode === "print") {
+			await task;
+			return;
+		}
 		// RPC clients get the handled reply first and can then wait for agent_settled.
 		void task.catch((error: Error) => notify(ctx, `Somni dream cleanup failed. ${error.message}`));
 	}
@@ -1308,7 +1279,6 @@ ${candidateGuide(candidates)}`;
 			const hits = await readEvidence<any[]>("recall", { query: params.query.slice(0, 2000), limit: limit.value,
 				scope: local ? "project" : params.scope });
 			const lines = hits.slice(0, limit.value).map((h) => {
-				if (h.kind === "rule") return `Rule ${h.id} (${h.support} supporting transitions): ${h.text}\n${JSON.stringify({ when: h.when, then: h.then })}`;
 				if (h.slug) return `# ${h.title} (page ${h.slug})\n${h.body}` +
 					(h.claims?.length ? `\nClaims: ${h.claims.join(", ")}` : "");
 				const refs = h.evidence.map((e: { ref: string }) => e.ref).join(", ");
@@ -1419,7 +1389,7 @@ ${candidateGuide(candidates)}`;
 					`${params.scope === "personal" ? "Personal memory (all projects)" : "This project only"}\n` +
 					`${params.text}${params.gist ? `\nIndex gist: ${params.gist}` : ""}${quotes.length ? `\nEvidence: ${quotes.join("\n")}` : ""}\n\nSomni normally leaves this out. If you say yes it is kept as plain text on this machine, and goes to ` +
 					"your model provider whenever it is relevant.", { timeout: 300_000, signal });
-				if (!yes) return { content: asText("Not saved: the user didn't confirm it. Don't save it in another form."), details: { id: null } };
+				if (!yes) return { content: asText("Not saved: the user didn't confirm it. Don't save it in another form."), details: { id: null as string | null } };
 				params.insisted = true;
 			}
 			const id = await getBackend().request<string>("note", { ...params, salience: params.salience ?? 3 });

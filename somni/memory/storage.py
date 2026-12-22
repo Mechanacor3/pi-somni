@@ -5,7 +5,6 @@ import os
 import pathlib
 import re
 import stat
-import tempfile
 from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
@@ -17,8 +16,8 @@ from .constants import (
 )
 from .errors import SomniError, StoreDamage
 from .files import (
-    _append_encoded, _atomic_json, _no_symlink, _preflight_append, _read_json, _read_log, _read_regular,
-    _seeded_only, _sync_directory,
+    _append_encoded, _atomic_json, _no_symlink, _preflight_append, _read_json, _read_log, _read_regular, _replace_file,
+    _seeded_only, _sync_directory, _truncate,
 )
 from .hashing import _record_hash, sha
 from .siblings import _amnesia_module
@@ -257,12 +256,7 @@ class Storage:
         if segments and len(sealed) == state[count_key] and live and len(live) == segments[-1]["count"] \
                 and sha(_read_regular(live_path, MAX_LOG_BYTES)) == segments[-1]["sha256"]:
             # A seal was interrupted after state recorded the segment: finish truncating the live log.
-            fd = os.open(live_path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
-            try:
-                os.ftruncate(fd, 0)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            _truncate(live_path, 0)
             live = []
         return sealed + live
 
@@ -278,17 +272,7 @@ class Storage:
         segments = self._segments(name)
         count_key, head_key = LOG_STATE[name]
         file = self._next_segment_file(name)
-        fd, temporary = tempfile.mkstemp(prefix=".tmp-", dir=folder)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, folder / file)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-        _sync_directory(folder)
+        _replace_file(folder / file, data)
         snapshot, self._verified = self._verified, None
         live_count = self.state[count_key] - sum(segment["count"] for segment in segments)
         state = deepcopy(self.state)
@@ -296,12 +280,7 @@ class Storage:
             {"file": file, "count": live_count, "head": self.state[head_key], "sha256": sha(data)})
         self.state = state
         self._save_state()
-        fd = os.open(live_path, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
-        try:
-            os.ftruncate(fd, 0)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        _truncate(live_path, 0)
         self._accept_local_write(snapshot, ("state.json", name))
 
     def _next_segment_file(self, name, taken=()):
@@ -332,12 +311,7 @@ class Storage:
             prefix = self._sealed_records(name, state) + _read_log(self.store / name, size)
             self._check_chain(prefix, name, state.get(count, 0), state.get(head, ZERO_HASH))
         for name, size in offsets.items():
-            fd = os.open(self.store / name, os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0))
-            try:
-                os.ftruncate(fd, size)
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+            _truncate(self.store / name, size)
 
     def _clear_transaction(self, journal):
         journal.unlink()

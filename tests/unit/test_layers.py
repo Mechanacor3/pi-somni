@@ -46,5 +46,27 @@ class Layers(unittest.TestCase):
                                             path.read_text(encoding="utf-8")))
 
 
+class SharedWithTheExtension(unittest.TestCase):
+    """What somni.ts and the Python side must agree on."""
+    extension = (ROOT / "extensions" / "somni.ts").read_text(encoding="utf-8")
+
+    def test_both_dreamers_read_the_same_guides(self):
+        from somni import dream
+        sections = re.findall(r"(?m)^## (\w+)$", (ROOT / "somni" / "guides.md").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(re.findall(r'= guide\("(\w+)"', self.extension)), sorted(sections))
+        for name in sections:
+            text = getattr(dream, f"{name.upper()}_GUIDE")
+            self.assertGreater(len(text), 400)
+            self.assertNotRegex(text, r"[{}\n]")
+        used = re.search(r'guide\("time", \{([\s\S]*?)\}\);', self.extension)[1]
+        self.assertEqual(set(re.findall(r"\{(\w+)\}", (ROOT / "somni" / "guides.md").read_text())) - {"names"},
+                         set(re.findall(r"(?m)(?:^|\s)(\w+): ['\"]", used)))
+
+    def test_the_kinds_of_private_detail_have_the_same_names(self):
+        from somni.privacy import KINDS
+        table = re.search(r"const SENSITIVE: [^=]* = \{([\s\S]*?)\};", self.extension)[1]
+        self.assertEqual(dict(re.findall(r'(\w+): "([^"]*)"', table)), {kind: named for kind, (_, named) in KINDS.items()})
+
+
 if __name__ == "__main__":
     unittest.main()

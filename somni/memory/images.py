@@ -3,13 +3,11 @@
 import base64
 import binascii
 import io
-import os
-import tempfile
 
 from .constants import IMAGE_SUFFIX, MAX_IMAGE_BYTES, MAX_IMAGE_INPUT, MAX_IMAGE_STORE_BYTES, SHA256
 from .errors import SomniError
 from .evidence import _resolve_digest
-from .files import _no_symlink, _read_regular, _sync_directory
+from .files import _no_symlink, _read_regular, _replace_file, _sync_directory
 from .hashing import sha
 
 
@@ -84,18 +82,8 @@ class Images:
             self._image_store_bytes = sum(entry.lstat().st_size for entry in path.parent.iterdir())
         if self._image_store_bytes + len(data) > MAX_IMAGE_STORE_BYTES:
             return None
-        fd, tmp = tempfile.mkstemp(prefix=".image-", dir=path.parent)
-        try:
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, path)
-            self._image_store_bytes += len(data)
-            _sync_directory(path.parent)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        _replace_file(path, data)
+        self._image_store_bytes += len(data)
         return descriptor
 
     def _image_descriptor(self, ref, digest):
