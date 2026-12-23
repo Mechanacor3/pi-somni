@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.14.2 (unreleased)
+## 0.14.2 (2026-12-22)
 
 - **Memory no longer fills up at 512 claims.** A store held at most 512 claims, and claims that had been corrected, updated,
   merged or retracted still counted. Once full, a dream that added or corrected anything saved nothing, so old records
