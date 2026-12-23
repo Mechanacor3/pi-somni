@@ -17,8 +17,10 @@ CLAIM_MENTION = re.compile(r"(?<![A-Za-z0-9])n[0-9]{6}(?![0-9])")
 
 
 def _require_claim_capacity(existing_count, limit=None):
-    if existing_count >= (MAX_CLAIMS if limit is None else limit):
-        raise ClaimLimit("claim limit reached; seal the bounded attempt")
+    limit = MAX_CLAIMS if limit is None else limit
+    if existing_count >= limit:
+        raise ClaimLimit(f"claim limit reached: this memory can hold {limit} claims, counting replaced and retracted ones. "
+                         "/somni-doctor says what to do")
 
 
 class Claims:

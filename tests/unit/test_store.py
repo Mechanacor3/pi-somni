@@ -299,7 +299,7 @@ class SomniStoreTest(unittest.TestCase):
         self.assertEqual(self.memory.metrics()["dream_passes"], 2)
 
     def test_claim_cap_applies_to_direct_notes_and_existing_logs(self):
-        self.assertEqual(layered.MAX_CLAIMS, 512)
+        self.assertEqual(layered.MAX_CLAIMS, 4096)
         ref = self.open_with_evidence()
         with patched("MAX_CLAIMS", 2):
             self.memory.add_note("First claim.", "uncertain", self.evidence(ref))
@@ -392,25 +392,35 @@ class SomniStoreTest(unittest.TestCase):
                 }]})
             self.assertEqual(self.lineage_bytes(), before)
 
-    def test_exact_512th_claim_can_be_created_by_dream_but_no_more(self):
+    def adds(self, ref, first, last):
+        return [{"op": "add", "text": f"Claim {number}.", "status": "uncertain", "evidence": self.evidence(ref), "salience": 3}
+                for number in range(first, last + 1)]
+
+    def test_the_last_claim_a_limit_allows_can_be_dreamed_but_no_more(self):
         ref = self.open_with_evidence()
-        for number in range(511):
-            self.memory.add_note(f"Immutable claim {number + 1}.", "uncertain", self.evidence(ref))
         self.memory.set_phase("closed")
-        dream = self.memory.dream({"schema": 1, "operations": [{
-            "op": "add", "text": "Exact final immutable claim.", "status": "uncertain",
-            "evidence": self.evidence(ref), "salience": 3,
-        }]})
-        self.assertEqual(dream["operation_count"], 1)
-        self.assertEqual(len(self.memory.claims), 512)
-        self.assertIn("n000512", self.memory.claims)
-        before = self.lineage_bytes()
-        with self.assertRaisesRegex(layered.MemoryError, "claim limit reached"):
-            self.memory.dream({"schema": 1, "operations": [{
-                "op": "add", "text": "Claim 513 must fail.", "status": "uncertain",
-                "evidence": self.evidence(ref), "salience": 3,
-            }]})
-        self.assertEqual(self.lineage_bytes(), before)
+        with patched("MAX_CLAIMS", 8):
+            self.memory.dream({"schema": 1, "operations": self.adds(ref, 1, 7)})
+            self.assertEqual(self.memory.dream({"schema": 1, "operations": self.adds(ref, 8, 8)})["operation_count"], 1)
+            self.assertIn("n000008", self.memory.claims)
+            before = self.lineage_bytes()
+            with self.assertRaisesRegex(layered.MemoryError, "claim limit reached: this memory can hold 8 claims"):
+                self.memory.dream({"schema": 1, "operations": self.adds(ref, 9, 9)})
+            self.assertEqual(self.lineage_bytes(), before)
+
+    def test_a_store_that_was_full_at_512_claims_learns_again(self):
+        # Before 0.14.2 the default was 512, retracted claims included, and a full store saved nothing new.
+        ref = self.open_with_evidence()
+        self.memory.set_phase("closed")
+        with patched("MAX_CLAIMS", 512):
+            for first in range(1, 512, 128):
+                self.memory.dream({"schema": 1, "operations": self.adds(ref, first, first + 127)})
+            with self.assertRaisesRegex(layered.MemoryError, "claim limit reached"):
+                self.memory.dream({"schema": 1, "operations": self.adds(ref, 513, 513)})
+        self.assertNotIn("limits", self.memory.manifest)
+        reopened = layered.LayeredMemory(self.workspace, "subject-a").load()
+        reopened.dream({"schema": 1, "operations": self.adds(ref, 513, 513)})
+        self.assertEqual(len(layered.LayeredMemory(self.workspace, "subject-a").load().claims), 513)
 
     def test_malformed_dream_types_and_null_correction_target_are_memory_errors(self):
         ref = self.open_with_evidence()

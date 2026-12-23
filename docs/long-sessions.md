@@ -82,7 +82,8 @@ The transcript, claim and dream logs are hash-chained across **segments**. Befor
 `state.json`. Sealed segments are immutable and are re-checked against their hash when they change on disk. Routine
 re-verification only re-parses the live tail. An interrupted seal is finished on the next load.
 
-Default limits are 65,536 transcript records and 4,096 dream passes. A store's `manifest.json` `limits` can raise
+Default limits are 65,536 transcript records, 4,096 claims (counting replaced and retracted ones) and 4,096 dream passes.
+`/somni-doctor` warns before the records or the claims run out. A store's `manifest.json` `limits` can raise
 `max_transcript_records` and `max_dream_passes` to 1,048,576. `status --json` reports `segments`,
 `transcript_live_records`, and the effective `limits`.
 

@@ -108,6 +108,20 @@ def _inspect_store(report, area, workspace, subject):
         return memory._load_locked()
 
 
+def _check_claim_room(report, area, memory):
+    """Warn while there is still room: at the limit, a dream that adds or corrects anything saves nothing."""
+    from somni.memory.constants import LIMIT_KEYS
+    held, limit = len(memory.claims), memory._limit("max_claims")
+    if held <= 0.8 * limit:
+        return
+    most = LIMIT_KEYS["max_claims"]
+    fix = (f"close Pi, take a somni snapshot, then set max_claims to {most} under limits in "
+           f"{_short(memory.store / 'manifest.json')}" if limit < most else
+           "keep a somni snapshot, then move the store away: the next session starts a new one")
+    report.add("warn", area, f"this memory holds {held} of {limit} claims, counting replaced and retracted ones. "
+               + ("Dreams can't save anything new" if held >= limit else "When it is full, dreams can't save anything new"), fix)
+
+
 def check_personal(report, values, cwd, env, session):
     """A live session supplies its actual destination. Offline, describe both meanings of auto."""
     from somni.store import PERSONAL_SUBJECT, STORE_DIR, _no_symlink
@@ -165,6 +179,7 @@ def check_personal(report, values, cwd, env, session):
             report.add("error", "personal", f"personal memory at {destination} is read-only", fix)
             return
         report.add("ok", "personal", f"personal memory is on {mode} at {destination}. Store verified.")
+        _check_claim_room(report, "personal", memory)
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError):
         report.add("error", "personal", f"cannot verify {destination} as a personal store. Check its identity, files and permissions.", fix)
 
@@ -206,6 +221,7 @@ def check_store(report, values, cwd, session=None):
     if limit and status["transcript_count"] > 0.9 * limit:
         report.add("warn", "store", f"the transcript holds {status['transcript_count']} of {limit} records",
                    "raise max_transcript_records in manifest.json limits, or archive the store")
+    _check_claim_room(report, "store", memory)
     records, held = memory.secrets_held()
     if values["privacy.secrets"] == "keep":
         report.add("info", "store", f"privacy.secrets is keep: passwords and keys are written to memory in full ({records} message(s) "

@@ -453,7 +453,7 @@
 },
 "last_pass": null,
 "limits": {
-"max_claims": 512,
+"max_claims": 4096,
 "max_dream_passes": 4096,
 "max_record_bytes": 8192,
 "max_transcript_records": 65536
@@ -1913,7 +1913,7 @@ null
 }
 },
 "limits": {
-"max_claims": 512,
+"max_claims": 4096,
 "max_dream_passes": 4096,
 "max_record_bytes": 8192,
 "max_transcript_records": 65536
@@ -2523,7 +2523,7 @@ null
 "transcript_head": "HASH-49"
 },
 "limits": {
-"max_claims": 512,
+"max_claims": 4096,
 "max_dream_passes": 4096,
 "max_record_bytes": 8192,
 "max_transcript_records": 65536
@@ -3390,7 +3390,7 @@ true
 "transcript_head": "HASH-41"
 },
 "limits": {
-"max_claims": 512,
+"max_claims": 4096,
 "max_dream_passes": 4096,
 "max_record_bytes": 8192,
 "max_transcript_records": 65536
@@ -3693,7 +3693,7 @@ true
 "transcript_head": "HASH-41"
 },
 "limits": {
-"max_claims": 512,
+"max_claims": 4096,
 "max_dream_passes": 4096,
 "max_record_bytes": 8192,
 "max_transcript_records": 65536
@@ -3920,7 +3920,7 @@ true
 {
 "code": 0,
 "err": "",
-"out": "{\n  \"action_words\": [],\n  \"active_claims_by_status\": {\n    \"uncertain\": 0,\n    \"verified\": 1\n  },\n  \"claim_count\": 1,\n  \"claims_by_strength\": {\n    \"fresh\": 1\n  },\n  \"dream_count\": 1,\n  \"dream_failures\": {\n    \"by_category\": {},\n    \"by_cause\": {},\n    \"by_kind\": {},\n    \"total\": 0\n  },\n  \"forgetting\": {\n    \"after_days\": 30\n  },\n  \"forgotten\": {\n    \"bytes_dropped\": 0,\n    \"records\": 0\n  },\n  \"journal\": {\n    \"days\": 0,\n    \"last\": null\n  },\n  \"last_pass\": {\n    \"added_count\": 0,\n    \"at\": \"2026-03-01T09:00:00Z\",\n    \"id\": \"d000001\",\n    \"merged_count\": 0,\n    \"operation_count\": 1,\n    \"rejected_count\": 0,\n    \"transcript_count\": 2,\n    \"transcript_head\": \"HASH-25\"\n  },\n  \"limits\": {\n    \"max_claims\": 512,\n    \"max_dream_passes\": 4096,\n    \"max_record_bytes\": 8192,\n    \"max_transcript_records\": 65536\n  },\n  \"outcomes\": {\n    \"by_verdict\": {\n      \"fail\": 1,\n      \"none\": 2\n    },\n    \"cited_by_active_claims\": 0,\n    \"overclaims\": 0,\n    \"records\": 3\n  },\n  \"past_claims\": 0,\n  \"phase\": \"closed\",\n  \"segments\": {\n    \"dreams\": 0,\n    \"notes\": 0,\n    \"transcript\": 0\n  },\n  \"transcript_count\": 5,\n  \"transcript_head\": \"HASH-32\",\n  \"transcript_live_records\": 5,\n  \"undreamed\": 3,\n  \"undreamed_turns\": 0\n}\n"
+"out": "{\n  \"action_words\": [],\n  \"active_claims_by_status\": {\n    \"uncertain\": 0,\n    \"verified\": 1\n  },\n  \"claim_count\": 1,\n  \"claims_by_strength\": {\n    \"fresh\": 1\n  },\n  \"dream_count\": 1,\n  \"dream_failures\": {\n    \"by_category\": {},\n    \"by_cause\": {},\n    \"by_kind\": {},\n    \"total\": 0\n  },\n  \"forgetting\": {\n    \"after_days\": 30\n  },\n  \"forgotten\": {\n    \"bytes_dropped\": 0,\n    \"records\": 0\n  },\n  \"journal\": {\n    \"days\": 0,\n    \"last\": null\n  },\n  \"last_pass\": {\n    \"added_count\": 0,\n    \"at\": \"2026-03-01T09:00:00Z\",\n    \"id\": \"d000001\",\n    \"merged_count\": 0,\n    \"operation_count\": 1,\n    \"rejected_count\": 0,\n    \"transcript_count\": 2,\n    \"transcript_head\": \"HASH-25\"\n  },\n  \"limits\": {\n    \"max_claims\": 4096,\n    \"max_dream_passes\": 4096,\n    \"max_record_bytes\": 8192,\n    \"max_transcript_records\": 65536\n  },\n  \"outcomes\": {\n    \"by_verdict\": {\n      \"fail\": 1,\n      \"none\": 2\n    },\n    \"cited_by_active_claims\": 0,\n    \"overclaims\": 0,\n    \"records\": 3\n  },\n  \"past_claims\": 0,\n  \"phase\": \"closed\",\n  \"segments\": {\n    \"dreams\": 0,\n    \"notes\": 0,\n    \"transcript\": 0\n  },\n  \"transcript_count\": 5,\n  \"transcript_head\": \"HASH-32\",\n  \"transcript_live_records\": 5,\n  \"undreamed\": 3,\n  \"undreamed_turns\": 0\n}\n"
 }
 ],
 [
@@ -3928,7 +3928,7 @@ true
 {
 "code": 0,
 "err": "",
-"out": "{\"action_words\": [], \"active_claims_by_status\": {\"uncertain\": 0, \"verified\": 1}, \"claim_count\": 1, \"claims_by_strength\": {\"fresh\": 1}, \"dream_count\": 1, \"dream_failures\": {\"by_category\": {}, \"by_cause\": {}, \"by_kind\": {}, \"total\": 0}, \"forgetting\": {\"after_days\": 30}, \"forgotten\": {\"bytes_dropped\": 0, \"records\": 0}, \"journal\": {\"days\": 0, \"last\": null}, \"last_pass\": {\"added_count\": 0, \"at\": \"2026-03-01T09:00:00Z\", \"id\": \"d000001\", \"merged_count\": 0, \"operation_count\": 1, \"rejected_count\": 0, \"transcript_count\": 2, \"transcript_head\": \"HASH-25\"}, \"limits\": {\"max_claims\": 512, \"max_dream_passes\": 4096, \"max_record_bytes\": 8192, \"max_transcript_records\": 65536}, \"outcomes\": {\"by_verdict\": {\"fail\": 1, \"none\": 2}, \"cited_by_active_claims\": 0, \"overclaims\": 0, \"records\": 3}, \"past_claims\": 0, \"phase\": \"closed\", \"segments\": {\"dreams\": 0, \"notes\": 0, \"transcript\": 0}, \"transcript_count\": 5, \"transcript_head\": \"HASH-32\", \"transcript_live_records\": 5, \"undreamed\": 3, \"undreamed_turns\": 0}\n"
+"out": "{\"action_words\": [], \"active_claims_by_status\": {\"uncertain\": 0, \"verified\": 1}, \"claim_count\": 1, \"claims_by_strength\": {\"fresh\": 1}, \"dream_count\": 1, \"dream_failures\": {\"by_category\": {}, \"by_cause\": {}, \"by_kind\": {}, \"total\": 0}, \"forgetting\": {\"after_days\": 30}, \"forgotten\": {\"bytes_dropped\": 0, \"records\": 0}, \"journal\": {\"days\": 0, \"last\": null}, \"last_pass\": {\"added_count\": 0, \"at\": \"2026-03-01T09:00:00Z\", \"id\": \"d000001\", \"merged_count\": 0, \"operation_count\": 1, \"rejected_count\": 0, \"transcript_count\": 2, \"transcript_head\": \"HASH-25\"}, \"limits\": {\"max_claims\": 4096, \"max_dream_passes\": 4096, \"max_record_bytes\": 8192, \"max_transcript_records\": 65536}, \"outcomes\": {\"by_verdict\": {\"fail\": 1, \"none\": 2}, \"cited_by_active_claims\": 0, \"overclaims\": 0, \"records\": 3}, \"past_claims\": 0, \"phase\": \"closed\", \"segments\": {\"dreams\": 0, \"notes\": 0, \"transcript\": 0}, \"transcript_count\": 5, \"transcript_head\": \"HASH-32\", \"transcript_live_records\": 5, \"undreamed\": 3, \"undreamed_turns\": 0}\n"
 }
 ]
 ]

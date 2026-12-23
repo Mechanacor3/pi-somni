@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.14.2 (unreleased)
+
+- **Memory no longer fills up at 512 claims.** A store held at most 512 claims, and claims that had been corrected, updated,
+  merged or retracted still counted. Once full, a dream that added or corrected anything saved nothing, so old records
+  weren't forgotten either, and `/somni-doctor` said all was well. In daily use that could take a few months. The limit is now
+  4,096, for existing stores too, with nothing to do on your side. All earlier versions are affected.
+- **You are told in time.** `/somni-doctor` warns when a project's or your personal memory is more than 80% full, and the error
+  at the limit says what it means.
+- **Going back.** Once a store holds more than 512 claims, Somni 0.14.1 and earlier can't open it. Take a
+  [snapshot](docs/containers.md#moving-memory-snapshots) before you upgrade if you may want to return, and upgrade every
+  machine that opens or merges the same memory.
+- **Quicker index.** The memory index before each prompt builds about a third faster in a large memory. More claims still
+  take longer: on a small computer, about 0.4 s a prompt at the new limit, against 0.05 s at 500.
+
 ## 0.14.1 (2026-12-22)
 
 - **A broken Keen Mind archive no longer stops Somni.** With Keen Mind on, a damaged or locked archive, or a Python whose

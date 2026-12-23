@@ -1,5 +1,6 @@
 """Word matching: stems, BM25 and the part of a page worth showing."""
 
+import functools
 import math
 import re
 from collections import Counter
@@ -77,6 +78,7 @@ def _bm25(docs, items, query):
 _SUFFIXES = ("ations", "ation", "ings", "ing", "edly", "ed", "ies", "es", "s")
 
 
+@functools.lru_cache(maxsize=65_536)  # every prompt ranks every claim, and their words repeat
 def _stem(term):
     """Tiny suffix stripper so cancel/cancelled/cancellation(s) and refund/refunds/refunded match."""
     for suffix in _SUFFIXES:

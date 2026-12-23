@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from somni import config as C  # noqa: E402
 from somni import doctor as D  # noqa: E402
 from somni.store import SomniMemory  # noqa: E402
+from tests.unit.support import patched  # noqa: E402
 
 
 class Parser(unittest.TestCase):
@@ -351,6 +352,39 @@ class Doctor(unittest.TestCase):
             marker.unlink()
         (memory.store / "journal.jsonl").write_text("broken")
         self.assertEqual(self.run_doctor()["errors"], 1)
+
+    def test_a_memory_running_out_of_room_for_claims_is_flagged(self):
+        def fill(memory, claims):
+            memory.dream({"schema": 1, "operations": [
+                {"op": "add", "text": f"Fact {n}.", "status": "uncertain", "evidence": [{"ref": "t000001"}], "salience": 3}
+                for n in range(claims)]})
+
+        def room(area):
+            return [(i["message"], i.get("fix") or "") for i in self.run_doctor()["items"]
+                    if i["level"] == "warn" and i["area"] == area and "claims" in i["message"]]
+
+        project = self.make_store()
+        home = self.root / "personal"
+        home.mkdir()
+        personal = SomniMemory.create(home, "personal", "personal", "personal")
+        personal.set_phase("open")
+        personal.record("ordinary_observation", "USER: something")
+        personal.set_phase("closed")
+        self.env["SOMNI_PERSONAL"] = str(home)
+        for area, memory in (("store", project), ("personal", personal)):
+            with self.subTest(area):
+                fill(memory, 8)
+                with patched("MAX_CLAIMS", 10):
+                    self.assertEqual(room(area), [])  # 80%: still room
+                with patched("MAX_CLAIMS", 9):
+                    [(message, fix)] = room(area)
+                    self.assertIn("holds 8 of 9 claims, counting replaced and retracted ones. When it is full", message)
+                with patched("MAX_CLAIMS", 8):
+                    self.assertIn("Dreams can't save anything new", room(area)[0][0])
+        # A store made with a lower limit of its own can be raised; one at the highest limit can't.
+        self.assertIn("set max_claims to 4096", fix)
+        with patched("MAX_CLAIMS", 8), patched("LIMIT_KEYS", {"max_claims": 8}):
+            self.assertIn("starts a new one", room("store")[0][1])
 
     def test_store_problems(self):
         self.make_store(subject="someone")
