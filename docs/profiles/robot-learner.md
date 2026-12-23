@@ -4,6 +4,12 @@ Unit 7 is an agent in a simulated depot. It sorts parcels, over and over, and is
 starts it, scores it and tells it when to dream. No person is in the conversation. Unit 7 is made up; the settings are
 real.
 
+## Is this you?
+
+- **Sounds like:** "It runs on its own." "I want to see whether it gets better." "Nobody is watching."
+- **Ask:** Who decides whether a run went well, and can a script record that? Which tools may it practise with? Must runs be comparable?
+- **Borrow:** outcomes, for anyone whose results are checked by something else, and `SOMNI_CONFIG`, for anything that must be repeatable.
+
 ## A normal week
 
 Forty shifts, each one Pi run with the same prompt and a fresh depot. The shifts are long and full of screenshots. After

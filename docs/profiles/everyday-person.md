@@ -3,6 +3,12 @@
 Walt runs a small framing shop, has two kids and a boiler that needs watching, and hasn't written code since school. A
 nephew installed Pi. Walt is made up; the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "I'm not a programmer." "Help me stay on top of things." "Like a diary."
+- **Ask:** Which private things may it know, such as health or money? What is off limits? Will they always start Pi in the same folder?
+- **Borrow:** the plain-words `wiki.page_guide`, and the slower fading for anything that is about a person.
+
 ## A normal week
 
 Walt opens Pi most evenings, always the same way. The talk is about the week's meals, a letter to the landlord, how
@@ -20,7 +26,8 @@ how it changed since last month.
 - **Says when things change.** "I stopped running, the knee is bad" becomes an update, and the old plan stays as
   [history](../memory-over-time.md#changed-or-wrong).
 - **Decides what is private.** Somni leaves out health and money unless told otherwise, and says so when it does.
-  Walt allowed two things and used `/somni-doctor privacy` for the rest.
+  Walt allowed three things and used `/somni-doctor privacy` for the rest. Only `/somni-dream` honours what he allowed: the
+  journal still leaves it out, so what the knee is doing goes in a reflection.
 
 ## Settings
 

@@ -31,9 +31,8 @@ the agent saw in your sessions, which can include file contents and command outp
 echo ".pi/somni/" >> .gitignore
 ```
 
-The defaults suit coding in interactive Pi. For your kind of work, start from the [profile](profiles/README.md) closest
-to you: one big project, many small ones, no code at all, an agent that practises a task, and more. Each has a settings
-file to copy.
+The defaults suit coding in interactive Pi. For your kind of work, run `/skill:somni-setup`: Pi asks a few questions and fits the
+settings to you. Or start from the [profile](profiles/README.md) closest to you and copy its settings yourself.
 
 Then run `/somni-doctor` in Pi. It checks your settings, the Python backend and the memory store
 without calling a model, and says what to fix.

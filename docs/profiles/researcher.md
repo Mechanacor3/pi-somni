@@ -3,6 +3,12 @@
 Idris is writing a book about lighthouse keepers and has read letters, logbooks and three hundred articles for it. Idris
 is made up; the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "Where did I read that?" "I need the exact words." "Two sources disagree."
+- **Ask:** Is there an embeddings server on their computer, or would they rather do without? Do they keep notes in Obsidian?
+- **Borrow:** Keen Mind, for anyone who asks for exact old details, and `recording.shown`, for anyone who must show where an answer came from.
+
 ## A normal week
 
 Mornings are for reading: Pi opens a source, and the two of them talk about it. Afternoons are for writing. The

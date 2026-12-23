@@ -76,7 +76,7 @@ How to write one:
 - Leave out sensitive details (health, the user's money, ID numbers, religion, politics, sexuality, other people's
   private lives) unless `privacy.keep` allows them. When the user asks you to remember one, call `somni_note` with
   `"sensitive"` set to its kind (`health`, `money`, `id`, `belief`, `sexuality`, `other_person`, or `never` for what they
-  marked off limits). Pi asks them to confirm. If they say no, drop it. Never change the privacy settings yourself.
+  marked off limits). Pi asks them to confirm. If they say no, drop it. Never change the privacy settings on your own.
 
 When the user says "remember this", save the note and tell them briefly what you saved. When
 they say a memory is wrong, save the correction as a note. Then suggest
@@ -99,7 +99,9 @@ or failed.
 
 Somni's settings live in `~/.config/somni/somni.conf` and the project's `.pi/somni.conf`. When the
 user asks to change how memory works, or memory seems not to work, suggest `/somni-doctor`. It
-checks the settings and the store without a model call and says what to fix.
+checks the settings and the store without a model call and says what to fix. When they want memory to fit their work better,
+follow the [setup guide](../somni-setup/SKILL.md) with them: it is the one place where you may change privacy settings, and only
+the lines they have seen and agreed to.
 
 ## Action words
 

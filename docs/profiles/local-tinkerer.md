@@ -3,6 +3,12 @@
 Nils runs everything on an old desktop under the stairs, with a small model and no subscription. Nils is made up; the
 settings are real.
 
+## Is this you?
+
+- **Sounds like:** "I run it myself." "It's slow." "I don't want to burn through my plan."
+- **Ask:** How large is the context window? Can the machine work overnight? Does the model see images?
+- **Borrow:** the short prompts, for any small context window, and `journal.auto: off`, for anyone who counts model calls.
+
 ## A normal week
 
 Evenings and weekends: a weather station, a home-made keyboard, scripts for the house. The model has a small context

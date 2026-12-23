@@ -8,7 +8,19 @@ With action words on, it can also turn chores you repeat into one-step tools. Ev
 You can also keep a personal journal and read it alongside the work you did across projects.
 
 **New here? Start with [Using Somni day to day](docs/everyday-use.md)**: setup, the daily loop,
-correcting a memory, and privacy. Then [find the profile closest to you](#find-your-profile) and copy its settings.
+correcting a memory, and privacy.
+
+## Let Pi set it up
+
+Tell Pi, in your own words:
+
+> Install pi-somni from github.com/Mechanacor3/pi-somni and set it up for me.
+
+It asks what you use Pi for, picks the closest of [eight profiles](docs/profiles/README.md), adjusts it to you, and shows you the
+settings before it writes anything.
+
+**If you are the agent doing this:** read [`skills/somni-setup/SKILL.md`](skills/somni-setup/SKILL.md) before you install, and follow it. Ask the
+person first; don't guess their settings.
 
 ## Install
 
@@ -33,8 +45,8 @@ fail on them; daydreams, for example, fail on Pi 1.0.0.
 
 ## Find your profile
 
-Somni works without a settings file. These made-up people show what to change for different kinds of work, each with a
-`somni.conf` to copy and what to run when:
+Somni works without a settings file. To choose settings yourself, start from the made-up person closest to you. Each page has a
+`somni.conf` to copy and says what to run when. (After installing, `/skill:somni-setup` in Pi goes through this with you.)
 
 | If you... | Start from |
 |---|---|
@@ -102,8 +114,9 @@ with what is most relevant. The design follows Anthropic's essay
 | `somni_journal` | Save the day's journal entry during `/somni-journal` |
 | `somni_share` | Write a shared skill (SKILL.md and EVIDENCE.md) when the user asks for one |
 
-Two skills come with the package. `somni-memory` tells the agent how to use the index, when to recall, and what is
+Three skills come with the package. `somni-memory` tells the agent how to use the index, when to recall, and what is
 worth a note. `somni-action-words` covers action words. Pi lists a skill only when the `read` tool is active.
+`somni-setup` fits Somni to one person; it stays out of the prompt until you run `/skill:somni-setup`.
 
 ## Features
 

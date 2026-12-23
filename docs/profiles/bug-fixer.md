@@ -3,6 +3,12 @@
 Theo looks after a dozen small services for one company and rarely spends a whole day in any of them. Theo is made up;
 the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "I jump around a lot." "Same process, different repo." "Stop making me repeat myself."
+- **Ask:** Which repositories should show up in one journal? Should something about one of them stay there?
+- **Borrow:** `journal.projects`, for anyone with more than one project, and the global Git ignore.
+
 ## A normal week
 
 A ticket comes in. Theo opens the repository, reproduces the bug, writes a failing test, fixes it, runs the linter and

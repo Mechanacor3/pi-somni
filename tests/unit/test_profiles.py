@@ -48,11 +48,11 @@ class Pages(unittest.TestCase):
     def test_every_page_has_a_week_a_way_of_working_settings_and_an_opinion(self):
         for name, text in self.each():
             heads = re.findall(r"^## (.+)$", text, re.M)
-            self.assertEqual([heads[0], heads[2]], ["A normal week", "Settings"])
-            self.assertRegex(heads[1], r"^How .+ uses Somni$")
-            self.assertRegex(heads[3], r"would say about a change$")
-            opinion = text.split(heads[3])[1]
-            self.assertEqual(re.findall(r"^- \*\*(.+?)\*\*", opinion, re.M), ["Welcomes", "Objects", "Has to update"])
+            self.assertEqual([heads[0], heads[1], heads[3]], ["Is this you?", "A normal week", "Settings"])
+            self.assertRegex(heads[2], r"^How .+ uses Somni$")
+            self.assertRegex(heads[4], r"would say about a change$")
+            labels = [re.findall(r"^- \*\*(.+?)\*\*", text.split(f"## {head}")[1].split("\n## ")[0], re.M) for head in (heads[0], heads[4])]
+            self.assertEqual(labels, [["Sounds like:", "Ask:", "Borrow:"], ["Welcomes", "Objects", "Has to update"]])
 
     def test_setting_names_in_the_text_exist(self):
         for name, text in self.each():
@@ -70,6 +70,43 @@ class Pages(unittest.TestCase):
         self.assertIn("docs/profiles/*.md", json.loads((ROOT / "package.json").read_text())["files"])
 
 
+class SetupGuide(unittest.TestCase):
+    """What an agent reads when someone asks it to install Somni."""
+    TEXT = (ROOT / "skills" / "somni-setup" / "SKILL.md").read_text()
+
+    def test_it_can_send_someone_to_every_profile_and_is_easy_to_find(self):
+        for name in P.profiles():
+            self.assertIn(f"](../../docs/profiles/{name}.md)", self.TEXT)
+        readme = (ROOT / "README.md").read_text()
+        self.assertLess(readme.index("](skills/somni-setup/SKILL.md)"), readme.index("pi install"), "agents may stop reading there")
+
+    def test_pi_accepts_it_as_a_skill(self):
+        head = self.TEXT.split("---")[1]
+        self.assertIn("\nname: somni-setup\n", head)
+        self.assertLessEqual(len(re.search(r"^description: (.+)$", head, re.M)[1]), 1024)
+        self.assertIn("\ndisable-model-invocation: true\n", head)  # it costs no room in anyone's prompt
+
+    def test_every_setting_it_suggests_is_accepted(self):
+        suggested = re.findall(r"`([a-z_]+\.[a-z_]+)(?:: ([^`]+))?`", self.TEXT)
+        self.assertGreater(len(suggested), 15)
+        for key, value in suggested:
+            if key == "somni.conf":
+                continue
+            with self.subTest(key):
+                self.assertIn(key, config.BY_KEY)
+                if value:
+                    parsed = config.flatten(config.parse(f"{key}: {value}"))[key]
+                    self.assertIsNone(config.check_value(config.BY_KEY[key], parsed)[1])
+                    self.assertNotEqual(parsed, config.BY_KEY[key].default)
+
+    def test_its_example_settings_load(self):
+        examples = P.configs(self.TEXT)
+        self.assertEqual(len(examples), 2)  # the comment to start with, and the day trader's file
+        out = P.resolve("```yaml\n" + examples[1][1] + "```\n")
+        self.assertEqual((out["errors"], out["warnings"]), ([], []))
+        self.assertIn("cheese", out["settings"]["privacy.never"]["value"])
+
+
 class Links(unittest.TestCase):
     def test_links_between_docs_resolve(self):
         def anchors(path):
@@ -77,7 +114,8 @@ class Links(unittest.TestCase):
             plain = (re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", head) for head in heads)
             return {re.sub(r"[^\w\- ]", "", head.lower()).replace(" ", "-") for head in plain}
         broken = []
-        for page in [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "EVALUATION.md", *sorted((ROOT / "docs").rglob("*.md"))]:
+        for page in [ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "EVALUATION.md", *sorted((ROOT / "docs").rglob("*.md")),
+                     *sorted((ROOT / "skills").rglob("*.md"))]:
             for target, _, anchor in (link.partition("#") for link in re.findall(r"\]\((?!\w+:)([^)\s]+)\)", re.sub(
                     r"^```.*?^```|`[^`\n]*`", "", page.read_text(), flags=re.M | re.S))):
                 path = (page.parent / target).resolve() if target else page

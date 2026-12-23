@@ -2,6 +2,12 @@
 
 Sana keeps a payments platform running, one week in four. Sana is made up; the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "It's been going for six hours." "I run the same checks every time." "The others need to know this too."
+- **Ask:** Which tools only read, and which can change something? Do the logs hold customer data?
+- **Borrow:** daydreams by the clock, for any long session, and `actions.tools` limited to tools that read.
+
 ## A normal week
 
 Three quiet days, then a six-hour incident at two in the morning. Pi reads dashboards, logs and deploy lists, and the

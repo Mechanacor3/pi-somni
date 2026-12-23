@@ -3,6 +3,12 @@
 Mara has worked on one repository for fourteen months: a warehouse system with forty services, two databases nobody
 fully understands, and a build that takes eleven minutes. Mara is made up; the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "I live in one repo." "It's huge." "We decided that months ago, and nobody remembers why."
+- **Ask:** Do sessions run long enough for Pi to compact its context? Is the model plan big enough for daydreams?
+- **Borrow:** the larger index and `dreams.max_passes`, for anyone with very busy days.
+
 ## A normal week
 
 Pi is open from nine to six, often in two or three terminals, with sub-agents reading code on the side. A busy day

@@ -2,9 +2,12 @@
 
 ## 0.15.0 (unreleased)
 
-- **[Find your profile](docs/profiles/README.md).** Eight made-up people, from one big codebase to no code at all, each with
-  their week, how they use Somni and a `somni.conf` to copy. They replace the three example setups;
-  [schedules and harnesses](docs/setups.md) stay where they were.
+- **Pi can set Somni up for you.** Tell it "install pi-somni from github.com/Mechanacor3/pi-somni and set it up for me". It follows
+  a new [setup guide](skills/somni-setup/SKILL.md): a few questions, the closest profile, your own exceptions, and the settings on
+  screen before anything is written. Later, `/skill:somni-setup` does the same.
+- **[Eight profiles](docs/profiles/README.md)** to start from, from one big codebase to no code at all. Each is a made-up person with
+  their week, how they use Somni and a `somni.conf`. They replace the three example setups; [schedules and
+  harnesses](docs/setups.md) stay where they were.
 - **For developers.** `python3 tests/profiles.py v0.14.2` lists which profiles a change touches, and
   [each has an opinion](docs/profiles/README.md#asking-them-about-a-change) to weigh.
 

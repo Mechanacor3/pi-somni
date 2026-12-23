@@ -3,6 +3,12 @@
 Rosa does contract work for four clients who must never hear about each other. One of them is a clinic. Rosa is made up;
 the settings are real.
 
+## Is this you?
+
+- **Sounds like:** "They can't know about each other." "It's under contract." "What happens to my data?"
+- **Ask:** Which clients or names must never appear in anything shared? How long may things be kept? Is one client stricter than the rest?
+- **Borrow:** `personal.path: none` for a single confidential project, and `personal.never_share`.
+
 ## A normal week
 
 Two days for one client, a day each for two others, and Friday for whoever shouts loudest. Each client has its own

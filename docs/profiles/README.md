@@ -1,8 +1,14 @@
 # Profiles
 
-Eight made-up people who use Somni for different things. Find the one closest to you, copy the settings, use them for a
-week and adjust. The people are invented, and their settings are starting points, not tested presets. `/somni-doctor` checks
-a file for typos, and [Settings](../settings.md) lists every key.
+Eight made-up people who use Somni for different things. The people are invented, and their settings are starting points, not
+tested presets.
+
+- **Setting Somni up?** Let Pi do it: say *"Install pi-somni from github.com/Mechanacor3/pi-somni and set it up for me."* It asks a
+  few questions, picks the closest person below and changes what doesn't fit. Agents follow the
+  [setup guide](../../skills/somni-setup/SKILL.md).
+- **Rather do it yourself?** Open the closest page and copy its settings. `/somni-doctor` checks them for typos, and
+  [Settings](../settings.md) lists every key.
+- **Changing Somni?** [Ask them about it](#asking-them-about-a-change) first.
 
 | Profile | Their work | What matters most | Off by default, on here |
 |---|---|---|---|
@@ -21,7 +27,8 @@ The first line of each example says where it goes. `~/.config/somni/somni.conf` 
 `.pi/somni.conf` belongs to one project. Some keys work only in your own file, because a project's file can arrive with
 somebody else's repository.
 
-You can mix profiles. The bug fixer's file and the mega-project's file don't touch the same settings, so one person can use both.
+Nobody matches a profile exactly. Start from one, borrow single settings from others, and drop what you have no reason for. The
+setup guide has a [table of wishes and settings](../../skills/somni-setup/SKILL.md#3-choose-one-then-bend-it).
 
 ## Asking them about a change
 
