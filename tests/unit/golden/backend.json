@@ -110,7 +110,7 @@
 "project/shares/slow-tests/EVIDENCE.md": [
 "# Evidence for slow-tests",
 "",
-"Exported on 2026-12-22 by pi-somni VERSION. Every guideline in SKILL.md rests on notes (claims) in the author's Somni memory, and every note on records of their sessions. Records are hash-chained: each one holds the hash of the record before it. A record's hash below is SHA-256 over its canonical JSON (sorted keys, no spaces), so the author can show a record to anyone who asks and they can check it is the one counted here. The share holds no record's text.",
+"Exported on 2026-03-01 by pi-somni VERSION. Every guideline in SKILL.md rests on notes (claims) in the author's Somni memory, and every note on records of their sessions. Records are hash-chained: each one holds the hash of the record before it. A record's hash below is SHA-256 over its canonical JSON (sorted keys, no spaces), so the author can show a record to anyone who asks and they can check it is the one counted here. The share holds no record's text.",
 "",
 "When the share was made, the chains ended at:",
 "- Project memory: transcript head `HASH-41` (15 records)",
@@ -134,7 +134,7 @@
 "description: \"How to run slow suites.\"",
 "metadata:",
 "  generated-by: pi-somni VERSION",
-"  exported: 2026-12-22",
+"  exported: 2026-03-01",
 "---",
 "",
 "# Slow tests",
@@ -146,7 +146,7 @@
 "",
 "---",
 "",
-"Learned by pi-somni from the author's own work on 2026-01-02, and exported on 2026-12-22. Each guideline rests on notes its author's agent made from records of that work: what the author said, what tools returned, and what outside checks found. [EVIDENCE.md](EVIDENCE.md) lists them."
+"Learned by pi-somni from the author's own work on 2026-01-02, and exported on 2026-03-01. Each guideline rests on notes its author's agent made from records of that work: what the author said, what tools returned, and what outside checks found. [EVIDENCE.md](EVIDENCE.md) lists them."
 ],
 "project/somni-v1/action-tools.json": [
 "{",

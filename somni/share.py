@@ -12,7 +12,6 @@ store for the user to read, edit and share as they choose.
 
 This module doesn't import the store (store.py also runs as a script); the store passes its memory objects in.
 """
-import datetime
 import getpass
 import json
 import os
@@ -23,6 +22,7 @@ import subprocess
 from collections import Counter
 
 from .privacy import mask
+from somni.memory.clock import _today
 from somni.memory.errors import SomniError
 
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -261,7 +261,7 @@ def build(memory, personal, proposal, *, record_hash, personal_prefix, version, 
     folder = memory.workspace / SHARES_DIR / name
     replaced = folder.exists()
     folder.mkdir(parents=True, exist_ok=True)
-    today = datetime.date.today().isoformat()
+    today = _today()
     body = [f"# {title.strip()}", ""]
     if intro.strip():
         body += [intro.strip(), ""]

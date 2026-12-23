@@ -13,6 +13,7 @@
   machine that opens or merges the same memory.
 - **Quicker index.** The memory index before each prompt builds about a third faster in a large memory. More claims still
   take longer: on a small computer, about 0.4 s a prompt at the new limit, against 0.05 s at 500.
+- **Shares follow `SOMNI_NOW`** for their export date, as everything else does. Only replays and tests notice.
 
 ## 0.14.1 (2026-12-22)
 

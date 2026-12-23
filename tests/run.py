@@ -39,8 +39,9 @@ Their graders and adapters are tested for free by `python3 tests/run.py`, agains
 
 
 def free_env(env):
-    """The environment without credentials, and without the user's own Somni settings."""
-    return {key: value for key, value in env.items() if not CREDENTIALS.search(key) and not key.startswith("SOMNI_")}
+    """The environment without credentials and the user's own Somni settings. In UTC, so days are the same days everywhere."""
+    kept = {key: value for key, value in env.items() if not CREDENTIALS.search(key) and not key.startswith("SOMNI_")}
+    return {**kept, "TZ": "UTC"}
 
 
 def scratch(tier):
