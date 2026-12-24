@@ -417,6 +417,8 @@ class Words:
                                  f"{confirmed}/{len(done)} confirmed" if confirmed else f"{len(done)}/{len(done)} without an error, effect not checked"))
         reliable.sort(reverse=True)
         best = "; most reliable: " + ", ".join(f"{name} ({score})" for _, _, name, score in reliable[:3]) if reliable else ""
+        new = [w["name"] for w in words if w.get("tried") and not any(run.get("stale") != OLD_SOURCE for run in runs[w["name"]])]
+        best += "; new, and confirmed when it was tried for real: " + ", ".join(new[:3]) if new else ""
         intro = (f"You have {len(words)} learned action word{'s' if len(words) != 1 else ''}{best}. When one fits the "
                  "next step, call it instead of making its tool calls one by one: it runs the whole sequence in one turn.\n")
         for word in words[:5]:
@@ -434,7 +436,8 @@ class Words:
             no = sum(run["ok"] and run["confirmed"] is False for run in done)
             checked = f" ({yes} confirmed, {no} unconfirmed)" if yes or no else ""
             record = (f"last {len(done)} run{'s' if len(done) != 1 else ''}: {len(done) - failed} ok{checked}, {failed} failed"
-                      + ("" if not failed else f" (latest {'ok' if done[0]['ok'] else 'failed'})")) if done else "not run yet"
+                      + ("" if not failed else f" (latest {'ok' if done[0]['ok'] else 'failed'})")) if done else \
+                "not used yet; confirmed its effect when it was tried for real" if word.get("tried") else "not run yet"
             if verdicts := judged.get(word["name"]):
                 total = sum(verdicts.values())
                 record += f"; {verdicts['pass']} of {total} judged session{'s' if total != 1 else ''} that used this version passed" + (

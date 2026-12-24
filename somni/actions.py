@@ -708,11 +708,11 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     require(isinstance(tests, list) and len(tests) <= MAX_TESTS
             and (lenient or tests or info["selftests"]),
             f"give 1-{MAX_TESTS} tests, or write test_* self-tests in the source")
-    exercised, cited, kept, dropped = set(), [], [], []
+    exercised, cited, kept, dropped, tried = set(), [], [], [], False
     with ActionRuntime({name: {"runtime": info["runtime"]}}) as runtime:
         for number, case in enumerate(tests, 1):
             try:
-                refs, used = _replay(runtime, word, case, records, number, catalog=catalog, report=report)
+                refs, used, result = _replay(runtime, word, case, records, number, catalog=catalog, report=report)
             except ActionError as exc:
                 if not lenient:
                     raise
@@ -721,6 +721,10 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
             kept.append(case)
             exercised |= used
             cited.extend(refs)
+            # The word made these calls itself, for real, and read back that they had their effect.
+            if refs and isinstance(result, dict) and result.get("confirmed") is True \
+                    and all(records.get(ref).get("via_word") == name for ref in refs):
+                tried = True
         for test in info["selftests"]:
             parsed = {ref: list(parse_record(records.get(ref), ref)) for refs in test["replays"] for ref in refs}
             failure = runtime.selftest(name, info["tests_runtime"], test["name"], parsed, catalog)
@@ -734,6 +738,8 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
         missing = sorted(set(info["uses"]) - exercised)
         require(not missing, f"tests never exercise {', '.join(missing)}")
     word.update(tests=kept, evidence=sorted(set(cited)))
+    if tried:
+        word["tried"] = "confirmed"
     if info["selftests"]:
         word["selftests"] = [test["name"] for test in info["selftests"]]
     if replacing is not None:
@@ -785,7 +791,7 @@ def _replay(runtime, word, case, records, number, *, catalog=None, report=None):
     if "result" in case:
         require(out["result"] == case["result"],
                 f"test {number}: returned {json.dumps(out['result'])[:200]}, expected {json.dumps(case['result'])[:200]}")
-    return refs, used
+    return refs, used, out["result"]
 
 
 def _describe(out):

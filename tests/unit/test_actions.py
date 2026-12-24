@@ -595,6 +595,22 @@ def test_other_booking_is_kept():
         self.session("one", "pass", {"cancelled": True})
         self.assertEqual(self.m.load().word_doubts(), {})
 
+    def test_a_word_that_proved_itself_in_a_live_try_is_offered_before_its_first_use(self):
+        checked = CANCEL.replace('{"cancelled": result["status"] == "cancelled"}', '{"confirmed": result["status"] == "cancelled"}')
+        self.define(checked, [{k: v for k, v in case.items() if k != "result"} for case in TESTS])
+        self.assertIn("(not run yet; a tool;", self.index(), "replaying somebody else's calls is no try")
+        self.dream({"op": "retire_action", "name": "cancel_if_refundable", "reason": "start over"})
+        self.m.set_phase("open")
+        refs = [self.m.record_many([("tool_result", f"TOOL {tool}({json.dumps(args)}) -> {json.dumps(result)}")], tool_ok=True, via_word="cancel_if_refundable")[0]
+                for tool, args, result in (("get_booking", {"booking_id": "BK-9"}, {"refundable": True}),
+                                           ("cancel_booking", {"booking_id": "BK-9", "reason": "customer request"}, {"status": "cancelled"}))]
+        self.m.set_phase("closed")
+        self.define(checked, [{"params": {"booking_id": "BK-9"}, "refs": refs}])
+        self.assertIn("You have 1 learned action word; new, and confirmed when it was tried for real: cancel_if_refundable. When", self.index())
+        self.assertIn("(not used yet; confirmed its effect when it was tried for real; a tool;", self.index())
+        self.session("one", None, {"confirmed": False})
+        self.assertNotIn("tried for real", self.index(), "its use says more")
+
     def test_a_refused_word_change_says_what_would_do(self):
         with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out salience"):
             self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1})

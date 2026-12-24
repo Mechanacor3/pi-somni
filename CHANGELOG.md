@@ -18,7 +18,8 @@
 - **Action words that run but do nothing are found out.** Somni called a word "most reliable" when its calls gave no error, even
   after every session that used it had been [judged failed](docs/outcomes.md). Now the index, dreams and `/somni-doctor` say
   [how those sessions ended](docs/action-words.md#a-word-that-runs-but-does-nothing), such a word is no longer recommended, and you
-  are told after the dream. The word's own tool description carries a caution, and the next dream is asked to decide about it. A live try says so when nothing shows that a draft worked. A copy of a word under a new name is refused,
+  are told after the dream. The word's own tool description carries a caution, and the next dream is asked to decide about it. A live try says so when nothing shows that a draft worked. A word whose live try did confirm its
+  effect is offered by name from the next session on. A copy of a word under a new name is refused,
   and an old copy can go for the failures of the word it copies.
 - **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
 - **Fewer dreams lost to a slip.** Unreadable JSON no longer uses up one of a dream's three attempts (twice at most), text from a JSON

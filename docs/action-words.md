@@ -150,6 +150,9 @@ sessions judged failed and none that passed, so it may not do what it says`. The
 taken only from failed sessions carries a caution too, until a session that used it passes. The next dream gets a list of these
 words and is asked to repair each one, retire it, describe it more modestly, or say why it stays.
 
+The other way round, a word that proved itself is offered at once. When a live try of the final code returned `confirmed: true`, the
+index names the word as `new, and confirmed when it was tried for real`, before any session has used it.
+
 You hear about it too. After a night dream Somni names words that were only used in failed sessions, two or more of them, and
 `/somni-doctor` lists them, along with words that mostly report no effect.
 
