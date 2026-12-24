@@ -56,7 +56,3 @@ When outcomes keep naming the same thing that is still wrong and no record shows
 at "it may not be the cause". Add it as the next step, an uncertain claim that starts with "Untried:", says what to do and
 cites those outcomes. Trying is how the next session finds out. Once someone has tried, correct or update the claim with
 what happened.
-Compare the outcomes with each other too, not only with what was wanted. When one got further than the rest, even if it failed
-as well (one item done where the others did none), look up what that session did differently. That is the best way known so
-far, and worth more than another count of failures: add it as a claim of its own that starts with "Best so far:", names the
-exact steps that made the difference and how far they got, and cites the outcome and those calls.
