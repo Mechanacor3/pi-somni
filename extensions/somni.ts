@@ -1334,8 +1334,8 @@ export default function (pi: ExtensionAPI) {
 		});
 		return "\n\nRecurring sequences Somni found in the transcript (candidates for action words; each ref group is " +
 			"a ready-made test, and a varying argument is a likely parameter):\n" + lines.join("\n") + "\nThey are raw material, not a list of " +
-			"words to write. For each one that occurs 3 or more times, say in one line what result it gets the user, or what question it answers. If it has " +
-			"one, write the word for that whole result, which may take more calls than the sequence shows, or fewer. If it is only steps on the way to something, make no " +
+			"words to write. For each one that occurs 3 or more times, say in one line which request of the user's it serves. If what it changes or " +
+			"brings back is what they asked for, write the word for that whole request, which may take more calls than the sequence shows, or fewer. If it is only steps on the way to something, make no " +
 			"word of it; if it taught something about how the tools behave, add a claim." +
 			(candidates.some((c) => c.failed) ? " A sequence from sessions judged failed may be the reason they failed: make a word of it only if you can say which part of it worked." : "") + "\n";
 	}
@@ -1408,8 +1408,8 @@ An action word is one Python function that makes a sequence of tool calls, and t
 Submit {"op":"define_action","source":"<python>","tests":[...]}. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. A run counts as failing when a call failed, when it returned "confirmed": false, or when its session was judged failed; the last is a reason to look, not proof, since something else may have gone wrong there. A word with the same steps as another is refused: repair the one you have. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
 
 What deserves a word:
-- A word is a verb. It gets one result the user would ask for ("cancel this booking", "publish the page") and knows whether it got it, or it answers one question ("is it refundable?"). Before you write one, finish this sentence: after NAME(...), ___ is true, and the word knows because it read ___. If you can't, don't write it: a name like open_then_click only says which steps it makes.
-- When a chore that gets a result comes back again and again, do write its word, even if nobody asked: it saves the user those steps every time.
+- A word is a verb with a result. It changes one thing the user wants changed ("cancel this booking") and reads back whether that worked; or it brings back what a request needs ("the open invoices of this week", "is it refundable?"), and then what it returns is the result and there is nothing to confirm. A name like open_then_click only says which steps it makes: don't write that one.
+- Something the user asks for on more than one day deserves its word: write it, even if nobody asked for a word. Each time it saves all the calls, and looking the same things up in many places is worth as much as acting. The word covers the whole request (every place, for the day or name given as a parameter), not a pair of its calls.
 - One word for the whole result beats several for its pieces. Fold pieces into it and retire them.
 - Nothing learned gets lost. A word known to work stays; it can be retired only when another word that is known to work, named in the reason, does its job. When you change one, keep what made it work.
 - What doesn't work goes. Retire a word that keeps failing, and put in the reason what it did instead of what it promised: later dreams see it. What the agent should know while it works (a control that does nothing, a limit, an order that matters) belongs in a claim too, in the same pass.
