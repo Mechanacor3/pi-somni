@@ -25,6 +25,8 @@ Enough to answer their questions:
 - It sends nothing to anyone new. It has no service of its own: the AI service that already reads everything they type to Pi reads
   the notes too, in later conversations and in dreams. Dreams are ordinary model calls that they pay for or wait for.
 - Passwords and keys are masked. Health, their own money, ID numbers and the like are left out unless they allow them.
+- Once installed it records in **every** folder Pi starts in. "Leave that folder alone" therefore needs a setting: `store.record: false`
+  in that folder. Or install it only where it's wanted, by running `pi install -l git:github.com/Mechanacor3/pi-somni` in those folders.
 - Forgetting is partial. After `memory.forget_after_days`, a dream cuts old conversation down to its first words and the quotes
   that notes cite. The notes stay. If nothing at all may be kept, don't record there: `store.record: false`.
 
