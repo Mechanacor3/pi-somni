@@ -50,20 +50,21 @@ class Words:
                     self._check_retire_evidence(body, words[body["name"]])
                 del words[body["name"]]
                 return {"op": "retire", **body}
-            if kind == "define_action":
-                if set(operation) != {"op", "source", "tests"}:
-                    extra = sorted(set(operation) - {"op", "source", "tests"})
-                    raise SomniError("define_action needs exactly source and tests"
-                                     + (f"; leave out {', '.join(map(str, extra))}" if extra else ""))
-                source, tests, replacing = A.normalize(operation["source"]), operation["tests"], None
-            else:
-                if not {"op", "source"} <= set(operation) <= {"op", "source", "tests"}:
-                    raise SomniError("revise_action needs source and optionally tests")
-                source = A.normalize(operation["source"])
-                replacing = A.parse(source)["name"]
-                if replacing not in words:
-                    raise SomniError(f"revise_action targets unknown action word {replacing}")
-                tests = operation.get("tests", words[replacing]["tests"])
+            # The name is in the source; saying it as well, as retire_action does, is fine if it is the same one.
+            needs = {"op", "source", "tests"} if kind == "define_action" else {"op", "source"}
+            extra = sorted(map(str, set(operation) - {"op", "source", "tests", "name"}))
+            if extra or not needs <= set(operation):
+                raise SomniError(("define_action needs exactly source and tests" if kind == "define_action" else
+                                  "revise_action needs source and optionally tests")
+                                 + (f"; leave out {', '.join(extra)}" if extra else ""))
+            source = A.normalize(operation["source"])
+            defined = A.parse(source)["name"] if "name" in operation or kind == "revise_action" else None
+            if "name" in operation and operation["name"] != defined:
+                raise SomniError(f"{kind} is named {operation['name']!r}, but its source defines {defined}")
+            replacing = defined if kind == "revise_action" else None
+            if replacing is not None and replacing not in words:
+                raise SomniError(f"revise_action targets unknown action word {replacing}")
+            tests = operation["tests"] if "tests" in operation else words[replacing]["tests"]
             word, dropped = A.build(source, tests, self._records_by_id, words, allow=actions.get("allow"),
                                     reserved=set(actions.get("reserved", ())), replacing=replacing,
                                     lenient=actions.get("author") == "human",

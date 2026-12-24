@@ -596,6 +596,12 @@ def test_other_booking_is_kept():
         with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out salience"):
             self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1})
         self.define()
+        revise = {"op": "revise_action", "source": CANCEL.replace("report what happened", "say what happened")}
+        with self.assertRaisesRegex(SomniError, "source and optionally tests; leave out reason"):
+            self.dream({**revise, "reason": "clearer"})
+        with self.assertRaisesRegex(SomniError, "is named 'cancel_all', but its source defines cancel_if_refundable"):
+            self.dream({**revise, "name": "cancel_all"})
+        self.dream({**revise, "name": "cancel_if_refundable"})
         with self.assertRaisesRegex(SomniError, "leave runs out to retire it as redundant"):
             self.dream({"op": "retire_action", "name": "cancel_if_refundable", "reason": "unused", "runs": ["t000001"]})
 
