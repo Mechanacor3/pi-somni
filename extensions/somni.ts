@@ -1486,7 +1486,6 @@ ${candidateGuide(candidates)}`;
 			if ((run.result && !run.adding) || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
-				run.held = undefined;
 				if (run.kind === "daydream") {
 					const allowed = await allowedAfterAll(run, skipsOf(params.proposal_json), ctx, signal);
 					if (allowed) run.held = () => backend.request("dream", { proposal_json: params.proposal_json, strict: true,
@@ -1565,7 +1564,6 @@ ${candidateGuide(candidates)}`;
 				const ignored = Object.entries(run.mustAdd ?? {}).filter(([ref]) => !params.body.includes(ref));
 				const revealed = (run.keepOut ?? []).filter((ref) => params.body.includes(ref));
 				run.keepOut = undefined; // asked about once: a note may be about something else in the same record
-				run.held = undefined;
 				if ((ignored.length || revealed.length) && run.submissions < DREAM_MAX_SUBMISSIONS) {
 					if (!revealed.length) run.held = () => backend.request("journal", params);
 					throw new Error("nothing saved yet: " + [
