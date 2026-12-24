@@ -502,7 +502,7 @@ class BeforeSaving(StoreCase):
         self.assertEqual(asked["refs"], ["t000001", "t000002"])
         self.assertIn("left out as: money", asked["prompt"])
         out = self.request("allow_among", skips=skips, reply='{"messages": [{"message": 1, "by": "allergies"}, {"message": 2, "by": "money"}]}')
-        self.assertEqual(out, {"allowed": {"t000001": "allergies"}}, "the user never said money")
+        self.assertEqual(out, {"allowed": {"t000001": "allergies"}, "private": ["t000002"]}, "the user never said money")
         self.assertEqual(self.on_disk(), before)
         self.assertEqual(self.request("allow_among", skips="all")["refs"], [])
         unjudged = self.request("allow_among", skips=[{"ref": "t000001"}, {"ref": "t000003"}])

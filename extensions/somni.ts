@@ -326,6 +326,8 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	personalReview?: string[]; // daydream sources shown to this night pass
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
+	held?: () => Promise<any>; // saves the last thing it submitted, if it stops after being asked to add to it
+	keepOut?: string[]; // records of a journal's day with something private in them that the user didn't allow; asked about once
 	mustAdd?: Record<string, string>; // what that comparison let in, and by which of the user's words: the next submission has to hold it
 	askedAllowed?: boolean; // what it was about to leave out has been compared with the user's settings, before saving
 	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
@@ -756,18 +758,20 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	/** Which of these records, by ID and the kinds they were left out as, the user's settings let in. Undefined without an answer. */
+	/** Which of these records, by ID and the kinds they were left out as, the user's settings let in, and which stay out. Undefined without an answer. */
 	async function allowedAmong(skips: { ref: string; kind?: string }[], ctx: any, signal?: AbortSignal) {
-		const allowed: Record<string, string> = {}, refs = [...new Set(skips.map((skip) => skip.ref))];
+		const allowed: Record<string, string> = {}, out: string[] = [], refs = [...new Set(skips.map((skip) => skip.ref))];
 		for (let i = 0; i < refs.length; i += 32) {
 			const part = skips.filter((skip) => refs.slice(i, i + 32).includes(skip.ref));
 			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_among", { skips: part });
 			if (!ask.refs.length) continue;
 			const reply = await askFresh(ask.system, asText(ask.prompt), ctx, signal);
 			if (!reply) return undefined;
-			Object.assign(allowed, (await getBackend().request<{ allowed: Record<string, string> }>("allow_among", { skips: part, reply })).allowed);
+			const found = await getBackend().request<{ allowed: Record<string, string>; private: string[] }>("allow_among", { skips: part, reply });
+			Object.assign(allowed, found.allowed);
+			out.push(...found.private);
 		}
-		return allowed;
+		return { allowed, out };
 	}
 
 	/**
@@ -778,7 +782,7 @@ export default function (pi: ExtensionAPI) {
 	async function allowedAfterAll(run: DreamRun, skips: { ref: string; kind?: string }[], ctx: any, signal?: AbortSignal) {
 		if (run.askedAllowed || !process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff() || !skips.length) return "";
 		run.askedAllowed = true;
-		const allowed = await allowedAmong(skips, ctx, signal).catch(() => undefined);
+		const allowed = (await allowedAmong(skips, ctx, signal).catch(() => undefined))?.allowed;
 		if (!allowed || !Object.keys(allowed).length) return "";
 		run.submissions--; // being told this isn't a failed attempt
 		run.mustAdd = Object.fromEntries(Object.entries(allowed).filter(([, by]) => by !== "ordinary"));
@@ -791,10 +795,10 @@ export default function (pi: ExtensionAPI) {
 	 * unless the user allows something.
 	 */
 	async function allowedOn(day: JournalDay, ctx: any) {
-		if (!process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff()) return { allowed: {}, failed: false };
+		if (!process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff()) return { allowed: {}, out: [], failed: false };
 		const said = day.records.filter((r) => r.source === "ordinary_observation" && r.text.startsWith("USER:")).map((r) => ({ ref: r.id }));
-		const allowed = await allowedAmong(said, ctx).catch(() => undefined);
-		return { allowed: Object.fromEntries(Object.entries(allowed ?? {}).filter(([, by]) => by !== "ordinary")), failed: !allowed };
+		const found = await allowedAmong(said, ctx).catch(() => undefined);
+		return { allowed: Object.fromEntries(Object.entries(found?.allowed ?? {}).filter(([, by]) => by !== "ordinary")), out: found?.out ?? [], failed: !found };
 	}
 
 	/** For the dreamer: which left-out details to add, and by which of the user's words. */
@@ -923,6 +927,8 @@ export default function (pi: ExtensionAPI) {
 			run.started = true;
 			pi.sendMessage({ customType: "somni-dream-input", content, display: false }, { triggerTurn: true });
 			await ctx.waitForIdle();
+			// It was asked to add something and stopped instead: what it had is still good.
+			if (!run.result && run.held) run.result = await run.held();
 			if (!run.result) throw new Error(run.error ?? (kind === "journal" ? "The journal pass ended without an entry. The model must call somni_journal."
 				: "The dream ended without a committed pass. The model must call somni_dream."));
 		} catch (error) {
@@ -1480,8 +1486,12 @@ ${candidateGuide(candidates)}`;
 			if ((run.result && !run.adding) || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
+				run.held = undefined;
 				if (run.kind === "daydream") {
 					const allowed = await allowedAfterAll(run, skipsOf(params.proposal_json), ctx, signal);
+					if (allowed) run.held = () => backend.request("dream", { proposal_json: params.proposal_json, strict: true,
+						...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}), ...(ACTIONS ? {
+							tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)), action_allow: ACTION_ALLOW ?? null } : {}) });
 					if (allowed) return { content: asText("Nothing is saved yet. The user's own settings let in some of what this pass skips, and they come " +
 						"before the privacy rules above. Call somni_dream again with the whole proposal, adding these in place of their skips:\n" + allowed),
 						details: { saved: false } as any };
@@ -1553,9 +1563,17 @@ ${candidateGuide(candidates)}`;
 			run.submitting = true;
 			try {
 				const ignored = Object.entries(run.mustAdd ?? {}).filter(([ref]) => !params.body.includes(ref));
-				if (ignored.length && run.submissions < DREAM_MAX_SUBMISSIONS) {
-					throw new Error(`nothing saved: no note holds what the user allowed in ${ignored.map(([ref, by]) => `${ref} (allowed: "${by}")`).join(", ")}. ` +
-						"Their own setting comes before every rule about private details. Add a note with each detail, citing its record");
+				const revealed = (run.keepOut ?? []).filter((ref) => params.body.includes(ref));
+				run.keepOut = undefined; // asked about once: a note may be about something else in the same record
+				run.held = undefined;
+				if ((ignored.length || revealed.length) && run.submissions < DREAM_MAX_SUBMISSIONS) {
+					if (!revealed.length) run.held = () => backend.request("journal", params);
+					throw new Error("nothing saved yet: " + [
+						ignored.length ? `no note holds what the user allowed in ${ignored.map(([ref, by]) => `${ref} (allowed: "${by}")`).join(", ")}. ` +
+							"Add a note with each detail itself, citing its record" : "",
+						revealed.length ? `${revealed.join(", ")} ${revealed.length > 1 ? "hold" : "holds"} something private that the user has not allowed. ` +
+							"Take it out, without hinting at it; a note about something else in the same record can stay" : "",
+					].filter(Boolean).join(". ") + ". Then submit the whole entry again");
 				}
 				const out = await backend.request<any>("journal", params);
 				run.result = out;
@@ -2028,12 +2046,14 @@ ${candidateGuide(candidates)}`;
 				notify(ctx, `Somni: nothing was recorded on ${day.date}, so there is no journal to write.`);
 				return undefined;
 			}
-			const { allowed, failed } = await allowedOn(day, ctx);
+			const { allowed, out, failed } = await allowedOn(day, ctx);
 			if (failed) notify(ctx, "Somni: the model didn't answer which private details your settings allow, so this entry leaves them all out. " +
 				`/somni-journal ${day.date} writes it again.`);
-			if (state.dream) state.dream.mustAdd = Object.fromEntries(Object.entries(allowed).filter(([, by]) => by !== "ordinary"));
+			if (state.dream) Object.assign(state.dream, { mustAdd: allowed, keepOut: out });
 			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true })).guide + (Object.keys(allowed).length
-				? "The user's own settings let these in, and they come before the rules above, so give each a note with the exact detail:\n" + allowedList(allowed) : ""));
+				? "Those rules hold for the whole entry, with only these exceptions, which the user's own settings make. Give each a note with the " +
+					"detail itself (the number, the name, what it is), not that it was allowed:\n" + allowedList(allowed) : "") + (out.length
+				? `These hold something private that stays out, without a hint of it: ${out.join(", ")}. Anything else in them may go in. ` : ""));
 		}, "journal"),
 	});
 

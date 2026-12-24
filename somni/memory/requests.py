@@ -323,8 +323,8 @@ def _allow_question(s, args):
 @_handles("allow_among")
 def _allow_among(s, args):
     """Before a daydream or journal entry is saved: does the user allow what it is about to leave out (``skips``, as
-    {"ref", "kind"}, or only a ref when nobody has judged it yet)? Without ``reply`` the question, with it what may come in.
-    Nothing is written."""
+    {"ref", "kind"}, or only a ref when nobody has judged it yet)? Without ``reply`` the question, with it what may come in
+    and what holds something private they didn't allow. Nothing is written."""
     P, memory, kinds = _privacy_module(), s.memory.load(), {}
     for skip in args["skips"] if P.policy()[0] and P.filtering() and isinstance(args.get("skips"), list) else []:
         ref, kind = (skip.get("ref"), skip.get("kind", "")) if isinstance(skip, dict) else (None, None)
@@ -333,7 +333,8 @@ def _allow_among(s, args):
             kinds.setdefault(ref, []).extend([kind] if kind else [])
     refs = sorted(kinds)[:ALLOW_RECORDS]
     if "reply" in args:
-        return {"allowed": {ref: by for ref, by in P.allow_answers(args["reply"], refs).items() if by}}
+        found = P.allow_answers(args["reply"], refs)
+        return {"allowed": {ref: by for ref, by in found.items() if by}, "private": [ref for ref, by in found.items() if not by]}
     return {"refs": refs, "system": P.ALLOW_SYSTEM, "prompt": P.allow_question([(memory._records_by_id[r], kinds[r]) for r in refs])}
 
 

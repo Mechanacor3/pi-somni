@@ -771,22 +771,48 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual([(d["live"], [s["kind"] for s in d["skipped"]]) for d in memory.dreams], [(True, ["money"])], "one pass, saved once")
 
+    def test_a_daydream_that_stops_when_asked_to_add_something_loses_nothing(self):
+        self.pi.close()
+        self.upstream.script = self.judge({"Lunch on Friday": [], "Dream pass.": [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {"op": "skip", "ref": "t000001", "kind": "health"}, {"op": "add", "text": "Lunch is on Friday.", "status": "verified", "salience": 3,
+             "evidence": [{"ref": "t000001", "quote": "Lunch on Friday"}]}]})})]]}, [[{"message": 1, "by": "allergies"}]])
+        env = {"SOMNI_DAYDREAM_EVERY_TURNS": "1", "SOMNI_DAYDREAM_COMMAND": shutil.which(BINARY), "SOMNI_PRIVACY_KEEP": "allergies"}
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        store, deadline = self.work / ".pi" / "somni", time.monotonic() + 90
+        while time.monotonic() < deadline and not SomniMemory(store, "pi").load().dreams:
+            time.sleep(0.5)
+        self.assertEqual([c["text"] for c in SomniMemory(store, "pi").load().claims.values()], ["Lunch is on Friday."])
+
     def test_the_journal_keeps_what_the_user_allowed(self):
         self.pi.close()
-        first = {"date": "2026-01-05", "body": "Planned lunch [t000002]."}
-        self.upstream.script = self.judge({"Lunch on Friday": [], "Journal pass for": [
+        first = {"date": "2026-01-05", "body": "Planned lunch [t000002]. They earn 71,000 [t000003]."}
+        self.upstream.script = self.judge({"Lunch on Friday": [], "I earn": [], "Journal pass for": [
             [("somni_journal", first)], [("somni_journal", {**first, "body": "Planned lunch, without peanuts [t000001]."})]]},
-            [[{"message": 1, "by": "allergies"}]])
+            [[{"message": 1, "by": "allergies"}, {"message": 2, "by": None}]])
         env = {"SOMNI_NOW": "2026-01-05T18:00:00Z", "TZ": "UTC", "SOMNI_JOURNAL": "off", "SOMNI_PRIVACY_KEEP": "allergies"}
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
         self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("I earn 71,000.")
         self.pi.prompt("/somni-journal")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         entry = SomniMemory(self.work / ".pi" / "somni", "pi").load().journal["2026-01-05"]
         self.assertEqual((entry["version"], entry["body"]), (1, "Planned lunch, without peanuts [t000001]."))
         sent = json.dumps(self.upstream.requests[-1]["messages"])
-        self.assertIn('give each a note with the exact detail:\\n- t000001: the user allowed \\"allergies', sent)
+        self.assertIn('not that it was allowed:\\n- t000001: the user allowed \\"allergies', sent)
         self.assertIn("no note holds what the user allowed in t000001", sent)
+        self.assertIn("t000003 holds something private that the user has not allowed", sent)
+
+    def test_a_writer_that_stops_when_asked_to_add_something_loses_nothing(self):
+        self.pi.close()
+        self.upstream.script = self.judge({"Lunch on Friday": [], "Journal pass for": [
+            [("somni_journal", {"date": "2026-01-05", "body": "Planned lunch [t000002]."})]]}, [[{"message": 1, "by": "allergies"}]])
+        env = {"SOMNI_NOW": "2026-01-05T18:00:00Z", "TZ": "UTC", "SOMNI_JOURNAL": "off", "SOMNI_PRIVACY_KEEP": "allergies"}
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("/somni-journal")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual(SomniMemory(self.work / ".pi" / "somni", "pi").load().journal["2026-01-05"]["body"], "Planned lunch [t000002].")
 
     def test_a_claim_that_says_more_than_its_quote_is_saved_as_uncertain_and_settled_the_next_night(self):
         self.pi.close()
