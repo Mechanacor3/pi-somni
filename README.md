@@ -24,6 +24,8 @@ person what they need before you install; don't guess their settings.
 
 ## Install
 
+From GitHub only: a package called `pi-somni` anywhere else isn't ours.
+
 Requires `python3` (3.10 or newer) on `PATH`. Optional image downscaling uses Pillow.
 
 ```bash

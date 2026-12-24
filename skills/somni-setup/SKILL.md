@@ -22,8 +22,8 @@ Enough to answer their questions:
   about the person go in `~/.somni` and follow them everywhere.
 - When they run `/somni-dream`, their model turns recent sessions into short notes that cite their source. Each new prompt then
   starts with the notes that fit it. Old conversation fades after 30 days; the notes stay.
-- It has no service of its own. Memory reaches their model provider as part of the conversation, and dreams are ordinary model
-  calls that they pay for or wait for.
+- It sends nothing to anyone new. It has no service of its own: the AI service that already reads everything they type to Pi reads
+  the notes too, in later conversations and in dreams. Dreams are ordinary model calls that they pay for or wait for.
 - Passwords and keys are masked. Health, their own money, ID numbers and the like are left out unless they allow them.
 - Forgetting is partial. After `memory.forget_after_days`, a dream cuts old conversation down to its first words and the quotes
   that notes cite. The notes stay. If nothing at all may be kept, don't record there: `store.record: false`.
@@ -61,12 +61,13 @@ Skip what they already told you. If they want no questions, install the defaults
 
 Be honest and be useful: say what is true once, in plain words, then offer the closest setup that works, and let them choose.
 
-- What they type already goes to their AI service, with or without Somni, unless the model runs on their own computer. What Somni
-  adds: notes stay on this computer, and something from last month can be sent again when it matters.
+- **Never say "it may be sent to your AI service" and stop there.** That sounds like a new risk, and it is half the truth. Everything
+  they type to Pi already goes to that service, with or without Somni, unless the model runs on their own computer. What Somni
+  adds: notes on this computer, and something from last month can go to that same service again when it matters.
 - "Never remember X" is a rule the model follows. It mostly works, and it can slip. What must never be written down or sent
   shouldn't be typed into Pi at all.
 - Say what you *can* do before what you can't. "It can't promise two weeks" is half an answer; "so in that folder it will
-  remember nothing, and everywhere else it works as usual" is a whole one.
+  remember nothing, and everywhere else it works as usual" is a whole one. One wish it can't meet is no reason to drop the others.
 - If they decide against it after that, that's a fine result. Don't push, and don't talk them out of it either.
 
 | It sounds like... | Start from |
@@ -127,6 +128,8 @@ pi install git:github.com/Mechanacor3/pi-somni
 pi list                       # shows the folder it was installed in
 ```
 
+Install it exactly like that. It is published on GitHub only: a package with this name anywhere else, such as npm, isn't ours.
+
 Test the settings as a draft before they go live. `somni` isn't on the `PATH`, so use the folder from `pi list`:
 
 ```sh
@@ -157,6 +160,19 @@ Somni starts with the next Pi session, or after `/reload`. Tell them, in your ow
 
 Offer to put `somni` on their `PATH` with a link in `~/.local/bin`. The commands they may want in a terminal, `somni journal`
 and `somni amnesia`, need it.
+
+## An example for someone who isn't technical
+
+> "My nephew says you can remember things now. Could you set that up?"
+
+You ask what they talk to Pi about. Their medicines, appointments, how they slept. Anything it should never write down? "My son's
+money troubles." That is the **everyday-person**, with `privacy.keep: my health, my medicines and my appointments` and
+`privacy.never: my son's money`. You don't show them the file. The plan, as you'd say it:
+
+"I started from the setup for everyday life. I'll keep notes on this computer about your medicines, your appointments and how you
+feel, and use them whenever you talk to me. I'll leave out your son's money. Nobody new gets to see any of it: the AI service that
+answers you already reads what you type here, and it reads those notes when they help. Now and then I may slip, so if something
+must never be written down, it's best not to type it here at all. Shall I set it up?"
 
 ## An example that fits no profile
 
