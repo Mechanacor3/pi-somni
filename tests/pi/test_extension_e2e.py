@@ -721,10 +721,35 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual(len(SomniMemory(store, "pi").load().claims), 2)
         tool = next(t for t in self.upstream.requests[-1]["tools"] if "somni_note" in json.dumps(t))
         self.assertIn("turned the privacy filter off", json.dumps(tool), "the open session's tool says so too")
+        self.pi.close()
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"XDG_CONFIG_HOME": str(home)})
         self.pi.send({"type": "prompt", "message": "/somni-privacy on"})
         self.answer("select", value="In this project only")
         self.pi.read(lambda r: r.get("method") == "notify" and "saved privacy.filter" in r.get("message", ""))
         self.assertIn("privacy.filter: true", conf.read_text())
+        self.pi.close()
+        conf.write_text("privacy.filter: off\n")
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"XDG_CONFIG_HOME": str(home)})
+        self.pi.send({"type": "prompt", "message": "/somni-privacy"})
+        self.assertIn("The filter is off", self.answer("select", cancelled=True), "the next session reads it, with no other settings file there")
+
+    def test_the_first_session_offers_a_setup_and_the_command_brings_the_guide(self):
+        welcome = lambda: [e for e in self.pi.events if e.get("method") == "notify" and "run /somni-setup" in e.get("message", "")]  # noqa: E731
+        self.pi.prompt("Anything else?")
+        self.assertEqual(welcome(), [], "personal memory is off in a scripted run, so nobody is there to welcome")
+        self.pi.close()
+        shutil.rmtree(self.work / ".pi")
+        for times in (1, 0):
+            self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_PERSONAL": str(self.work / "me")})
+            self.pi.prompt("Anything else?")
+            self.assertEqual(len(welcome()), times)
+            self.pi.close()
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port)
+        self.pi.prompt("/somni-setup I day-trade")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        sent = json.dumps(self.upstream.requests[-1]["messages"])
+        for part in ("They say: I day-trade", "Look before you ask", "skip the installing", str(REPO / "bin/somni") if BINARY else "bin/somni"):
+            self.assertIn(part, sent)
 
     @unittest.skipUnless(BINARY, "the daydream worker starts the host Pi binary")
     def test_a_daydream_adds_what_the_user_allowed_before_it_saves(self):
@@ -734,7 +759,8 @@ class SomniPiEndToEnd(unittest.TestCase):
         add = {"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
                "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}
         self.upstream.script = self.judge({"Lunch on Friday": [], "Dream pass.": [
-            submit({"op": "skip", "ref": "t000001", "kind": "health"}, money), submit(add, money)]}, [[{"message": 1, "by": "allergies"}]])
+            submit({"op": "skip", "ref": "t000001", "kind": "health"}, money), submit({"op": "skip", "ref": "t000001", "kind": "health"}, money),
+            submit(add, money)]}, [[{"message": 1, "by": "allergies"}]])
         env = {"SOMNI_DAYDREAM_EVERY_TURNS": "1", "SOMNI_DAYDREAM_COMMAND": shutil.which(BINARY), "SOMNI_PRIVACY_KEEP": "allergies"}
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
         self.pi.prompt("Lunch on Friday: I'm allergic to peanuts, and I owe the bank 900.")
@@ -747,9 +773,9 @@ class SomniPiEndToEnd(unittest.TestCase):
 
     def test_the_journal_keeps_what_the_user_allowed(self):
         self.pi.close()
-        first = {"date": "2026-01-05", "body": "Planned lunch [t000001].", "left_out": [{"ref": "t000001", "kind": "health"}]}
+        first = {"date": "2026-01-05", "body": "Planned lunch [t000002]."}
         self.upstream.script = self.judge({"Lunch on Friday": [], "Journal pass for": [
-            [("somni_journal", first)], [("somni_journal", {**first, "body": "Planned lunch, without peanuts [t000001].", "left_out": []})]]},
+            [("somni_journal", first)], [("somni_journal", {**first, "body": "Planned lunch, without peanuts [t000001]."})]]},
             [[{"message": 1, "by": "allergies"}]])
         env = {"SOMNI_NOW": "2026-01-05T18:00:00Z", "TZ": "UTC", "SOMNI_JOURNAL": "off", "SOMNI_PRIVACY_KEEP": "allergies"}
         self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
@@ -758,7 +784,9 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         entry = SomniMemory(self.work / ".pi" / "somni", "pi").load().journal["2026-01-05"]
         self.assertEqual((entry["version"], entry["body"]), (1, "Planned lunch, without peanuts [t000001]."))
-        self.assertIn('the user allowed \\"allergies', json.dumps(self.upstream.requests[-1]["messages"]))
+        sent = json.dumps(self.upstream.requests[-1]["messages"])
+        self.assertIn('give each a note with the exact detail:\\n- t000001: the user allowed \\"allergies', sent)
+        self.assertIn("no note holds what the user allowed in t000001", sent)
 
     def test_a_claim_that_says_more_than_its_quote_is_saved_as_uncertain_and_settled_the_next_night(self):
         self.pi.close()

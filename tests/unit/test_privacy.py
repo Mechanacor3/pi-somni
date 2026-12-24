@@ -505,26 +505,21 @@ class BeforeSaving(StoreCase):
         self.assertEqual(out, {"allowed": {"t000001": "allergies"}}, "the user never said money")
         self.assertEqual(self.on_disk(), before)
         self.assertEqual(self.request("allow_among", skips="all")["refs"], [])
+        unjudged = self.request("allow_among", skips=[{"ref": "t000001"}, {"ref": "t000003"}])
+        self.assertEqual(unjudged["refs"], ["t000001", "t000003"])
+        self.assertNotIn("left out as", unjudged["prompt"])
 
 
 class Guide(unittest.TestCase):
     def test_with_the_filter_off_nothing_is_too_private_but_what_is_off_limits(self):
         off = {"SOMNI_PRIVACY_FILTER": "0"}
-        for options in ({}, {"strict": True}, {"skips": False}, {"skips": False, "strict": True, "listed": True}):
+        for options in ({}, {"strict": True}, {"skips": False}, {"skips": False, "strict": True}):
             with self.subTest(options=options):
                 told = guide(off, **options)
                 self.assertIn("wants everything remembered", told)
                 self.assertNotIn("skip", told)
-                self.assertNotIn("left_out", told)
                 self.assertIn("The one exception is what they put off limits themselves: my divorce.", guide({**off, "SOMNI_PRIVACY_NEVER": "my divorce"}, **options))
         self.assertIn('"kind":"never"', guide({**off, "SOMNI_PRIVACY_NEVER": "my divorce"}))
-
-    def test_the_journal_names_what_it_leaves_out_when_the_settings_may_allow_it(self):
-        strict = {"skips": False, "strict": True}
-        self.assertNotIn("left_out", guide({}, **strict))
-        told = guide({"SOMNI_PRIVACY_KEEP": "allergies"}, **strict, listed=True)
-        self.assertIn('{"ref":"t000012","kind":"health"} to left_out', told)
-        self.assertNotIn("allergies.", told, "a writer that reads of exceptions makes more of its own")
 
     def test_the_users_words_reach_the_dreamer(self):
         plain = guide({})

@@ -49,8 +49,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG_PY = resolve(HERE, "../somni/config.py");
 
 /**
- * somni.conf. Settings from SOMNI_CONFIG, or from ~/.config/somni/somni.conf and <cwd>/.pi/somni.conf, fill in
- * each SOMNI_* variable that the environment leaves unset; everything below reads the variables, and the backend
+ * somni.conf. Settings from SOMNI_CONFIG, or from ~/.config/somni/somni.conf <cwd>/.pi/somni.conf
+ * and the user's own file for this project (~/.config/somni/projects/), fill in each SOMNI_* variable that the environment leaves unset; everything below reads the variables, and the backend
  * and daydream workers inherit them. somni/config.py is the one parser and schema, shared with `somni doctor`.
  */
 const CONFIG = (() => {
@@ -60,10 +60,9 @@ const CONFIG = (() => {
 	const user = join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "somni", "somni.conf");
 	// No file to read: SOMNI_CONFIG=none, or a daydream worker, which inherits its session's resolved settings.
 	// Skipping the spawn matters under memory pressure, where a Python start can take seconds.
-	if (process.env.SOMNI_CONFIG === "none" || process.env.SOMNI_DAYDREAM === "1") return { applied, problems };
-	if (process.env.SOMNI_CONFIG === undefined && !existsSync(user) && !existsSync(join(process.cwd(), ".pi", "somni.conf"))) {
-		return { applied, problems };
-	}
+	if (process.env.SOMNI_CONFIG === "none" || process.env.SOMNI_DAYDREAM === "1") return { applied, problems, none: false };
+	if (process.env.SOMNI_CONFIG === undefined && !existsSync(user) && !existsSync(join(process.cwd(), ".pi", "somni.conf"))
+		&& !existsSync(join(dirname(user), "projects"))) return { applied, problems, none: true };
 	const out = spawnSync(process.env.SOMNI_PYTHON ?? "python3", ["-I", "-B", CONFIG_PY, "resolve", "--cwd", process.cwd(), "--json"],
 		{ encoding: "utf8", timeout: 15_000 });
 	try {
@@ -79,7 +78,7 @@ const CONFIG = (() => {
 	} catch (error) {
 		problems.push(`could not read the config files: ${(error as Error).message}`);
 	}
-	return { applied, problems };
+	return { applied, problems, none: false };
 })();
 
 /**
@@ -327,6 +326,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	personalReview?: string[]; // daydream sources shown to this night pass
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
+	mustAdd?: Record<string, string>; // what that comparison let in, and by which of the user's words: the next submission has to hold it
 	askedAllowed?: boolean; // what it was about to leave out has been compared with the user's settings, before saving
 	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
@@ -414,15 +414,15 @@ function skippedNotice(pass: { skipped?: string; personal_skipped?: number; pers
 function skipsOf(proposal: string) {
 	try {
 		const operations = JSON.parse(proposal)?.operations;
-		return Array.isArray(operations) ? operations.filter((op: any) => op?.op === "skip") : [];
+		return Array.isArray(operations) ? operations.filter((op: any) => op?.op === "skip" && typeof op.ref === "string") : [];
 	} catch {
 		return [];
 	}
 }
 
 /** What dreams are told about sensitive details, from the user's privacy settings (`strict`: not what they allowed), and how many records wait for a re-dream. */
-function privacyPolicy({ skips = true, strict = false, listed = false } = {}) {
-	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict, listed });
+function privacyPolicy({ skips = true, strict = false } = {}) {
+	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict });
 }
 
 /** The one-line notice for a committed live pass, or undefined if `pass` isn't a new one. */
@@ -756,25 +756,45 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
-	/**
-	 * What a daydream or the journal is about to leave out, compared with what the user allows, before it is saved: those
-	 * writers follow the strict rules, as a night does, but no later step would let anything in. Asked once per run, and only
-	 * when the user allows something. Returns what to tell the writer, or "" when nothing changes.
-	 */
-	async function allowedAfterAll(run: DreamRun, skips: unknown, ctx: any, signal?: AbortSignal) {
-		if (run.askedAllowed || !process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff() || !Array.isArray(skips) || !skips.length) return "";
-		run.askedAllowed = true;
-		try {
-			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_among", { skips });
-			const reply = ask.refs.length ? await askFresh(ask.system, asText(ask.prompt), ctx, signal) : "";
-			if (!reply) return "";
-			const { allowed } = await getBackend().request<{ allowed: Record<string, string> }>("allow_among", { skips, reply });
-			if (!Object.keys(allowed).length) return "";
-			run.submissions--; // being told this isn't a failed attempt
-			return allowedList(allowed);
-		} catch {
-			return ""; // it stays left out, as marked, and the next night compares it again
+	/** Which of these records, by ID and the kinds they were left out as, the user's settings let in. Undefined without an answer. */
+	async function allowedAmong(skips: { ref: string; kind?: string }[], ctx: any, signal?: AbortSignal) {
+		const allowed: Record<string, string> = {}, refs = [...new Set(skips.map((skip) => skip.ref))];
+		for (let i = 0; i < refs.length; i += 32) {
+			const part = skips.filter((skip) => refs.slice(i, i + 32).includes(skip.ref));
+			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_among", { skips: part });
+			if (!ask.refs.length) continue;
+			const reply = await askFresh(ask.system, asText(ask.prompt), ctx, signal);
+			if (!reply) return undefined;
+			Object.assign(allowed, (await getBackend().request<{ allowed: Record<string, string> }>("allow_among", { skips: part, reply })).allowed);
 		}
+		return allowed;
+	}
+
+	/**
+	 * What a daydream is about to leave out, compared with what the user allows, before it is saved. It follows the strict
+	 * rules, as a night does. Asked once per run, and only when the user allows something. Returns what to tell it, or ""
+	 * when nothing changes: what it skips stays marked, and the next night compares it again.
+	 */
+	async function allowedAfterAll(run: DreamRun, skips: { ref: string; kind?: string }[], ctx: any, signal?: AbortSignal) {
+		if (run.askedAllowed || !process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff() || !skips.length) return "";
+		run.askedAllowed = true;
+		const allowed = await allowedAmong(skips, ctx, signal).catch(() => undefined);
+		if (!allowed || !Object.keys(allowed).length) return "";
+		run.submissions--; // being told this isn't a failed attempt
+		run.mustAdd = Object.fromEntries(Object.entries(allowed).filter(([, by]) => by !== "ordinary"));
+		return allowedList(allowed);
+	}
+
+	/**
+	 * Which private things the user said on a day the journal may hold. A journal has no skips to compare afterwards, and a
+	 * model doesn't always say what it left out, so the day's messages are compared before it is written. Costs nothing
+	 * unless the user allows something.
+	 */
+	async function allowedOn(day: JournalDay, ctx: any) {
+		if (!process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff()) return { allowed: {}, failed: false };
+		const said = day.records.filter((r) => r.source === "ordinary_observation" && r.text.startsWith("USER:")).map((r) => ({ ref: r.id }));
+		const allowed = await allowedAmong(said, ctx).catch(() => undefined);
+		return { allowed: Object.fromEntries(Object.entries(allowed ?? {}).filter(([, by]) => by !== "ordinary")), failed: !allowed };
 	}
 
 	/** For the dreamer: which left-out details to add, and by which of the user's words. */
@@ -1477,7 +1497,8 @@ ${candidateGuide(candidates)}`;
 					...(run.through ? { through: run.through } : {}),
 					...(DEFER_PERSONAL ? { defer_personal: true } : {}),
 					...(run.personalReview && !run.redreamed ? { personal_review: run.personalReview } : {}),
-					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [], allowed: run.allowed ?? {} } : { strict: true }),
+					...(run.redreamed ? { redreamed: run.redreamed, once: run.once ?? [], allowed: run.allowed ?? {} }
+						: { strict: true, ...(run.mustAdd ? { allowed: run.mustAdd } : {}) }),
 					...(ACTIONS ? {
 						tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
 						action_allow: ACTION_ALLOW ?? null,
@@ -1517,27 +1538,25 @@ ${candidateGuide(candidates)}`;
 		},
 	});
 
-	const registerJournal = () => pi.registerTool({
+	pi.registerTool({
 		name: "somni_journal",
 		label: "Somni journal",
 		description: "Only during /somni-journal: save the day's journal entry, markdown notes about the day. End each " +
 			"note with the records it comes from as [t000123] (records from that day only); cite a claim as [n000123]. " +
 			"An entry that cites a record from another day, or none at all, is refused with the reason; fix it and resubmit.",
-		parameters: Type.Object({ date: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }), body: Type.String({ maxLength: 8192 }),
-			// Only where the settings can let something in after all: a field with no use changes what a model writes.
-			...(process.env.SOMNI_PRIVACY_KEEP?.trim() && !filterOff() ? { left_out: Type.Optional(Type.Array(Type.Object({ ref: Type.String(), kind: Type.String() }),
-				{ description: "the records whose private detail the entry leaves out, and its kind, never the detail" })) } : {}) }),
-		async execute(_id: string, { left_out, ...params }: { date: string; body: string; left_out?: unknown }, signal: AbortSignal | undefined,
-				_update: unknown, ctx: any) {
+		parameters: Type.Object({ date: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }), body: Type.String({ maxLength: 8192 }) }),
+		async execute(_id: string, params: { date: string; body: string }) {
 			const backend = requireWriteAccess();
 			const run = state.dream;
 			if (!run || run.kind !== "journal") throw new Error("journal entries are written only during /somni-journal");
 			if (run.result || run.submitting) throw new Error("Only one journal entry can be saved per pass.");
 			run.submitting = true;
 			try {
-				const allowed = await allowedAfterAll(run, left_out, ctx, signal);
-				if (allowed) return { content: asText("Not saved yet. The user's own settings let in some of what this entry leaves out, and they come before " +
-					"the privacy rules above. Call somni_journal again with the whole entry, now with these details:\n" + allowed), details: { saved: false } as any };
+				const ignored = Object.entries(run.mustAdd ?? {}).filter(([ref]) => !params.body.includes(ref));
+				if (ignored.length && run.submissions < DREAM_MAX_SUBMISSIONS) {
+					throw new Error(`nothing saved: no note holds what the user allowed in ${ignored.map(([ref, by]) => `${ref} (allowed: "${by}")`).join(", ")}. ` +
+						"Their own setting comes before every rule about private details. Add a note with each detail, citing its record");
+				}
 				const out = await backend.request<any>("journal", params);
 				run.result = out;
 				return { content: asText(out), details: out };
@@ -1551,8 +1570,6 @@ ${candidateGuide(candidates)}`;
 			}
 		},
 	});
-
-	registerJournal();
 
 	pi.registerTool({
 		name: "somni_share",
@@ -1938,6 +1955,20 @@ ${candidateGuide(candidates)}`;
 		},
 	});
 
+	pi.registerCommand("somni-setup", {
+		description: "Fit Somni to you: a few questions, then settings to say yes to. `/somni-setup [what you use Pi for]`",
+		handler: async (args, ctx) => {
+			if (!ctx.isIdle()) return notify(ctx, "Somni: wait for the current Pi turn to settle first.");
+			const guide = resolve(HERE, "../skills/somni-setup/SKILL.md");
+			const about = args?.trim();
+			pi.sendMessage({ customType: "somni-setup", display: false, content: "The user asks you to fit Somni to them, in this conversation. Somni is " +
+				"installed and running already, so skip the installing. Follow this guide; read the files it links from " +
+				`${dirname(guide)}, and \`somni\` is ${resolve(HERE, "../bin/somni")}. New settings count from the next session.\n` +
+				(about ? `They say: ${about}\n` : "") + `\n${readFileSync(guide, "utf8").replace(/^---[\s\S]*?\n---\n/, "")}` }, { triggerTurn: true });
+			if (ctx.mode === "json" || ctx.mode === "print") await ctx.waitForIdle();
+		},
+	});
+
 	pi.registerCommand("somni-share", {
 		description: "Draft a skill other people can use from what memory learned about a topic, with the evidence " +
 			"behind each guideline: `/somni-share <topic>`. Writes files only.",
@@ -1997,9 +2028,12 @@ ${candidateGuide(candidates)}`;
 				notify(ctx, `Somni: nothing was recorded on ${day.date}, so there is no journal to write.`);
 				return undefined;
 			}
-			const listed = Boolean(process.env.SOMNI_PRIVACY_KEEP?.trim()) && !filterOff();
-			if (listed) registerJournal(); // its left_out field, also when the setting is newer than this session
-			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true, listed })).guide);
+			const { allowed, failed } = await allowedOn(day, ctx);
+			if (failed) notify(ctx, "Somni: the model didn't answer which private details your settings allow, so this entry leaves them all out. " +
+				`/somni-journal ${day.date} writes it again.`);
+			if (state.dream) state.dream.mustAdd = Object.fromEntries(Object.entries(allowed).filter(([, by]) => by !== "ordinary"));
+			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true })).guide + (Object.keys(allowed).length
+				? "The user's own settings let these in, and they come before the rules above, so give each a note with the exact detail:\n" + allowedList(allowed) : ""));
 		}, "journal"),
 	});
 
@@ -2127,6 +2161,8 @@ ${candidateGuide(candidates)}`;
 		args.push(`--session-label=${ctx.sessionManager.getSessionId().slice(0, 36)}`);
 		if (isPeer(ctx)) args.push("--peer");
 		const personal = DAYDREAM_CHILD ? undefined : personalPath(ctx);
+		const isNew = CONFIG.none && ctx.hasUI && Boolean(personal) && !existsSync(join(personal!, "somni-v1"))
+			&& !existsSync(join(workspace, "somni-v1"));
 		if (personal) args.push(`--personal=${personal}`);
 		if (RECORD && !DAYDREAM_CHILD) args.push("--record");
 		if (DAYDREAM_CHILD) args.push("--daydream");
@@ -2148,6 +2184,10 @@ ${candidateGuide(candidates)}`;
 			state.contributor = Boolean(contributor);
 			state.peer = Boolean(peer);
 			lastCtx = ctx;
+			// Someone who just ran `pi install` has seen no documentation, and neither has the agent that did it for them.
+			if (isNew && writable) notify(ctx, "Somni is on: from now on Pi remembers what you do in this folder, and what it learns about you everywhere. " +
+				"It leaves out passwords and private things such as health and money. To fit it to you, run /somni-setup and answer a few questions. " +
+				"/somni-privacy changes what it may keep, and /somni-dream turns the day into memory.");
 			if (synced?.error) notify(ctx, `Somni could not record your action word edits. ${synced.error}`);
 			else if (synced) {
 				const rejected = (synced.rejected ?? []).map((r: { reason: string }) => r.reason).join("; ");

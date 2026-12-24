@@ -294,8 +294,7 @@ def _journal(s, args):
 
 @_handles("privacy")
 def _privacy(s, args):
-    return {"guide": _privacy_module().guide(skips=args.get("skips") is not False, strict=args.get("strict") is True,
-                                             listed=args.get("listed") is True),
+    return {"guide": _privacy_module().guide(skips=args.get("skips") is not False, strict=args.get("strict") is True),
             "redreamable": len(s.memory.load().redreamable())}
 
 
@@ -324,13 +323,14 @@ def _allow_question(s, args):
 @_handles("allow_among")
 def _allow_among(s, args):
     """Before a daydream or journal entry is saved: does the user allow what it is about to leave out (``skips``, as
-    {"ref", "kind"})? Without ``reply`` the question, with it what may come in. Nothing is written."""
+    {"ref", "kind"}, or only a ref when nobody has judged it yet)? Without ``reply`` the question, with it what may come in.
+    Nothing is written."""
     P, memory, kinds = _privacy_module(), s.memory.load(), {}
     for skip in args["skips"] if P.policy()[0] and P.filtering() and isinstance(args.get("skips"), list) else []:
-        ref, kind = (skip.get("ref"), skip.get("kind")) if isinstance(skip, dict) else (None, None)
+        ref, kind = (skip.get("ref"), skip.get("kind", "")) if isinstance(skip, dict) else (None, None)
         record = memory._records_by_id.get(ref) if isinstance(ref, str) else None
-        if record is not None and "forgotten" not in record and isinstance(kind, str) and kind in P.KINDS and kind != "never":
-            kinds.setdefault(ref, []).append(kind)
+        if record is not None and "forgotten" not in record and isinstance(kind, str) and (not kind or kind in P.KINDS) and kind != "never":
+            kinds.setdefault(ref, []).extend([kind] if kind else [])
     refs = sorted(kinds)[:ALLOW_RECORDS]
     if "reply" in args:
         return {"allowed": {ref: by for ref, by in P.allow_answers(args["reply"], refs).items() if by}}

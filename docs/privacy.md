@@ -166,8 +166,9 @@ the messages that earlier dreams left something out of with your new settings. T
 settings let in; the others stay left out.
 
 Every night works the same way. The dream itself always follows the strict rules and marks what it leaves out. If you have set
-`keep`, one more model call compares those messages with it, and the dream adds what you allowed before it ends. Daydreams and the
-journal do the same before they save. That call is made only when something was left out.
+`keep`, one more model call compares those messages with it, and the dream adds what you allowed before it ends. A daydream
+does the same before it saves. That call is made only when something was left out. For the journal it compares the day's own messages with `keep`
+before the entry is written, so each entry costs one more call when `keep` is set, and a few on a very busy day.
 
 After those days, the next night dream erases what is left of such a message: its text however short, its pictures, and
 its search vectors. An ordinary old message keeps its opening words; these don't. Quotes that a memory you kept relies

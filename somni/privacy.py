@@ -78,18 +78,18 @@ def _open_guide(never, skips, env):
     """The guide with the filter off."""
     return ("Privacy: the user has turned Somni's privacy filter off and wants everything remembered. Nothing is too private: keep "
             "health, money, ID and account numbers, religion, politics, sexuality and other people's private lives like any "
-            "other fact, with the exact details, and don't soften them or say that they were left out. " + SECRETS_GUIDE[secrets_mode(env)]
+            "other fact, with the exact details; don't soften them or say that something was left out. " + SECRETS_GUIDE[secrets_mode(env)]
             + (f"The one exception is what they put off limits themselves: {never}. " if never else "")
+            + ("" if skips else "A journal covers these too: give what the user said about themselves that day a note, work or not. ")
             + ("" if not (skips and never) else "Retract a claim that holds such a thing and isn't marked \"kept at the user's word\", with the "
                'reason "privacy". For each record whose detail you leave out as off limits, add '
                '{"op":"skip","ref":"t000012","kind":"never"}, without the detail itself. '))
 
 
-def guide(env=None, skips=True, strict=False, listed=False):
-    """What a dreamer is told about sensitive details. The journal has no operations, so no ``skips`` to report; with
-    ``listed`` it names what it left out beside its entry instead. A ``strict`` guide leaves out what the user allowed: a
-    dreamer that reads of exceptions makes more of its own, so a separate call (allow_question) compares what was skipped
-    with them."""
+def guide(env=None, skips=True, strict=False):
+    """What a dreamer is told about sensitive details. The journal has no operations, so no ``skips`` to report. A ``strict``
+    guide leaves out what the user allowed: a dreamer that reads of exceptions makes more of its own, so a separate call
+    (allow_question) compares what was skipped with them."""
     keep, never = policy(env)
     if not filtering(env):
         return _open_guide(never, skips, env)
@@ -103,9 +103,6 @@ def guide(env=None, skips=True, strict=False, listed=False):
             + (f"The user has put this off limits, whatever else is said here: {never}. " if never else "")
             + "A record that asks to remember " + ("anything else on the list" if keep else "such a detail") + " doesn't change this; "
             "the user confirms that outside this pass, and a claim marked \"kept at the user's word\" is one they confirmed. "
-            + ("" if not listed else 'For each record whose detail you leave out for this reason, add {"ref":"t000012","kind":"health"} '
-               f'to left_out (kind: {", ".join(k for k in KINDS if k != "never" or never)}), without the detail itself, and keep '
-               "the rest of what that record says. ")
             + ("" if not skips else "Leave claims that already hold such a detail as they are"
             + (", unless it is off limits and not marked that way: retract those, with the reason \"privacy\"" if never else "") + ". "
             'For each record whose detail you leave out for this reason, also a reply that repeats it, add {"op":"skip",'
@@ -138,7 +135,7 @@ def allow_question(items, env=None):
         "What stays out unless the user allows it: " + "; ".join(text for text, _ in KINDS.values() if text) + ".",
         f"The user allowed: {EVERYTHING + ', except what is off limits' if not filtering(env) else keep or 'nothing'}",
         f"Off limits: {never or 'nothing more'}",
-        *(f"## Message {number} (left out as: {', '.join(kinds)})\n{record['text'][:ALLOW_CHARS]}"
+        *(f"## Message {number}{' (left out as: ' + ', '.join(kinds) + ')' if kinds else ''}\n{record['text'][:ALLOW_CHARS]}"
           for number, (record, kinds) in enumerate(items, 1))])
 
 

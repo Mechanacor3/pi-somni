@@ -28,7 +28,7 @@ def _dream_request(s, args, check_only=False):
         actions = _dream_actions(args)
         actions["reserved"] = sorted(set(actions["reserved"]) | set(memory.load().action_tool_catalog()))
     parsed = _proposal(args)
-    if args.get("redreamed") and args.get("check") is True and isinstance(args.get("allowed"), dict):
+    if args.get("check") is True and isinstance(args.get("allowed"), dict):
         _require_allowed(parsed, args["allowed"])
     if args.get("check") is True:
         _refuse_needless_skips(parsed)
