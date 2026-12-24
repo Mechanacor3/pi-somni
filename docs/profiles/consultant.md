@@ -12,7 +12,7 @@ the settings are real.
 ## A normal week
 
 Two days for one client, a day each for two others, and Friday for whoever shouts loudest. Each client has its own
-folder and its own memory. The contracts say what may be kept and for how long, and one asks for everything to be
+folder and its own memory. The contracts say what may be kept, and one asks for everything to be
 deleted at the end.
 
 ## How Rosa uses Somni
@@ -42,11 +42,15 @@ personal:
 privacy:
   never: patients' names, records or appointments    # added to Rosa's own list
 memory:
-  forget_after_days: 14        # what the contract allows
+  forget_after_days: 14        # old conversation goes sooner; the notes stay until the folder is deleted
 ```
 
 The second file is for the clinic's folder only. A project's file can add to `privacy.never`, but it can't
 loosen the privacy settings in Rosa's own.
+
+**If a contract says that nothing may be kept, or only for a fixed time,** put `store.record: false` in that folder instead of
+`memory.forget_after_days`. Forgetting [leaves a stub and the notes](../memory-over-time.md#forgetting-old-records), so it can't
+promise "gone after two weeks". Without recording, Somni remembers nothing from there.
 
 The privacy rules are instructions a model follows: a strong habit, not a guarantee. Real patient data shouldn't be in
 the conversation at all. When a contract ends, delete the client's `.pi/somni` folder. For one thing said in passing, use

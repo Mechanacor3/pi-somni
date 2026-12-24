@@ -20,7 +20,7 @@ It asks what you use Pi for, picks the closest of [eight profiles](docs/profiles
 settings before it writes anything.
 
 **If you are the agent doing this:** read [`skills/somni-setup/SKILL.md`](skills/somni-setup/SKILL.md) before you install, and follow it. Ask the
-person first; don't guess their settings.
+person what they need before you install; don't guess their settings.
 
 ## Install
 
@@ -46,7 +46,7 @@ fail on them; daydreams, for example, fail on Pi 1.0.0.
 ## Find your profile
 
 Somni works without a settings file. To choose settings yourself, start from the made-up person closest to you. Each page has a
-`somni.conf` to copy and says what to run when. (After installing, `/skill:somni-setup` in Pi goes through this with you.)
+`somni.conf` to copy and says what to run when. (After installing, `/somni-setup` in Pi goes through this with you.)
 
 | If you... | Start from |
 |---|---|
@@ -117,7 +117,7 @@ with what is most relevant. The design follows Anthropic's essay
 
 Three skills come with the package. `somni-memory` tells the agent how to use the index, when to recall, and what is
 worth a note. `somni-action-words` covers action words. Pi lists a skill only when the `read` tool is active.
-`somni-setup` fits Somni to one person; it stays out of the prompt until you run `/skill:somni-setup`.
+`somni-setup` fits Somni to one person; it stays out of the prompt until you run `/somni-setup`.
 
 ## Features
 

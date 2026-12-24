@@ -11,6 +11,9 @@ Someone wants Somni and has asked you to sort it out. Your job is to find out wh
 understand. You don't need Somni running for any of this: reading files and running commands is enough. If you're reading this
 on the web, the links work there too.
 
+**"Install it" is not "just install it".** Nobody knows what there is to choose, so ask at least the first question before you
+install or write anything. Only when they say "just", "defaults" or "no questions" do you skip to [step 5](#5-install-check-then-write).
+
 ## What you are setting up
 
 Enough to answer their questions:
@@ -22,6 +25,8 @@ Enough to answer their questions:
 - It has no service of its own. Memory reaches their model provider as part of the conversation, and dreams are ordinary model
   calls that they pay for or wait for.
 - Passwords and keys are masked. Health, their own money, ID numbers and the like are left out unless they allow them.
+- Forgetting is partial. After `memory.forget_after_days`, a dream cuts old conversation down to its first words and the quotes
+  that notes cite. The notes stay. If nothing at all may be kept, don't record there: `store.record: false`.
 
 ## 1. Look before you ask
 
@@ -40,13 +45,29 @@ someone's setup, not replacing it. Don't open their memory to learn about them. 
 Talk the way they talk. Ask one thing at a time, two at most, and stop as soon as you can choose: three or four questions are
 usually enough. Never read out a list of settings. Ask about their life and work, and translate.
 
+With someone who isn't technical, leave out file names, settings and commands unless they ask, and do those parts yourself.
+Say "notes on your computer", not "store"; "the AI service you already use", not "model provider"; "I'll ask it never to write
+that down, but it can slip", not "model-guided filter".
+
 1. **What will you mostly use Pi for?** One big project, lots of small ones, or not code at all?
 2. **What should it remember that it keeps forgetting?** And is there anything it should never remember?
 3. **What does a session look like?** Ten minutes or all day? Every day, or now and then?
 4. **Is every model call a cost or a wait?** A plan with limits, a bill, or a model on their own machine?
 
-Skip what they already told you. If they say "just install it", do that with the defaults, which suit everyday coding, and
-tell them they can ask for a fitting any time.
+Skip what they already told you. If they want no questions, install the defaults, which suit everyday coding, and tell them that
+`/somni-setup` fits it to them any time.
+
+### If they worry about privacy
+
+Be honest and be useful: say what is true once, in plain words, then offer the closest setup that works, and let them choose.
+
+- What they type already goes to their AI service, with or without Somni, unless the model runs on their own computer. What Somni
+  adds: notes stay on this computer, and something from last month can be sent again when it matters.
+- "Never remember X" is a rule the model follows. It mostly works, and it can slip. What must never be written down or sent
+  shouldn't be typed into Pi at all.
+- Say what you *can* do before what you can't. "It can't promise two weeks" is half an answer; "so in that folder it will
+  remember nothing, and everywhere else it works as usual" is a whole one.
+- If they decide against it after that, that's a fine result. Don't push, and don't talk them out of it either.
 
 | It sounds like... | Start from |
 |---|---|
@@ -68,18 +89,18 @@ reason for. Fewer lines are better: every line should answer something they said
 
 | They say | Setting | Tell them |
 |---|---|---|
-| "never remember X" | `privacy.never: X` | A rule their model follows, not a lock. It works from now on; see [below](#changing-it-later) for what is already there |
+| "never remember X" | `privacy.never: X` | A rule that can slip, not a lock. It works from now on; see [below](#changing-it-later) for what is already there |
 | "it's fine to know my X" (health, money) | `privacy.keep: X` | It holds everywhere: memory, the journal, every project. For one project only, see "Which file" |
 | "just keep everything, I don't care" | `privacy.filter: off` | Health, money, other people's secrets and passwords, in plain text on their computer, sent to their model provider when relevant. `/somni-privacy on` goes back |
 | "what was that exact link or number?" | `keen_mind.enabled: true` | Keeps the original words for as long as they like |
 | "it forgets what we did this morning" | `daydreams.every_minutes: 30`, `daydreams.fork: true` | Extra model calls while they work |
 | "I come back to things months later" | `memory.forget_after_days: 90`, `memory.decay: 0.3` | More is kept, for longer |
-| "don't keep my stuff around" | `memory.forget_after_days: 14` | Exact details are gone after two weeks |
+| "don't keep my stuff around" | `memory.forget_after_days: 14` | After two weeks most of the exact words are gone; the short notes stay |
 | "what did I do yesterday, everywhere?" | `journal.projects` | The journal is already on; this puts projects side by side |
 | "I don't want a diary" | `journal.auto: off` | Saves a model call a day |
 | "I do the same steps every time" | `actions.enabled: true`, `actions.tools` | Experimental. List only tools that are safe to repeat |
-| "this folder is confidential" | `personal.path: none` in that project | Nothing learned there leaves it |
-| "don't record this one" | `store.record: false` in that project | It can still use what it knows |
+| "this folder is confidential" | `personal.path: none` in that project | Nothing Somni learns there is used in other projects |
+| "nothing from here may be kept", or only for a fixed time | `store.record: false` and `personal.path: none` in that project | Somni remembers nothing from there. Pi keeps its own session files, which Somni doesn't touch |
 | "I live in Obsidian" | `wiki.link_style: wikilink` | |
 
 When wishes clash, the more private one wins, then the cheaper one; say what they lose. For anything else, look in
@@ -91,8 +112,9 @@ in one project, run `"$SOMNI" config add --here privacy.keep "X"` in that folder
 
 ## 4. Say the plan, get a yes
 
-In a few plain lines: which profile and what you changed, what it will remember, what it will leave out, what it costs, and which
-files you will write. Show the file. Then ask.
+In a few plain lines: which profile you started from, by name, and what you changed; what it will remember; what it will leave out;
+what it costs; and which files you will write. Show the whole file, unless that would only confuse them. Then ask.
+If something changes after their yes, even one line, show that line and ask again.
 
 Point out each of these by name and get a clear yes, since they keep more, cost more or can do more: `keen_mind.enabled`,
 `privacy.keep`, `privacy.secrets`, `privacy.filter`, `daydreams`, `actions`, `deepsleep`, and a `search.embeddings_url` that isn't on their own
@@ -112,7 +134,7 @@ SOMNI=~/.pi/agent/git/github.com/Mechanacor3/pi-somni/bin/somni
 SOMNI_CONFIG=/path/to/draft.conf "$SOMNI" doctor
 ```
 
-Fix every `✗`. Then write the files. If one exists, change only the lines you agreed on and keep the rest. Start the file
+Fix every `✗`. Then write the files. If one exists, change only the lines you agreed on, keep the rest, and say what you kept. Start the file
 with a comment that says what it is for, so that you, or the next agent, can see why it looks like this:
 
 ```yaml
@@ -125,12 +147,13 @@ in the folder where they start Pi. It reads the real files now, and also catches
 
 ## 6. Hand over
 
-Somni starts with the next Pi session, or after `/reload`. Tell them, in your own words and in no more than five lines:
+Somni starts with the next Pi session, or after `/reload`. Tell them, in your own words and in a few lines, the ones that matter to them:
 
 - Start Pi in the same folder each time; that is where its memory lives.
 - Say "remember that..." for what matters, and "that's out of date" when it changes.
 - Run `/somni-dream` at the end of a working day. That is when most of the learning happens.
-- Run `/somni-doctor` when something seems off, and ask for this setup again when their work changes.
+- Run `/somni-doctor` when something seems off, and `/somni-setup` when their work changes.
+- `/somni-privacy` shows and changes what it may remember.
 
 Offer to put `somni` on their `PATH` with a link in `~/.local/bin`. The commands they may want in a terminal, `somni journal`
 and `somni amnesia`, need it.

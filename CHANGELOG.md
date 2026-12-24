@@ -4,7 +4,8 @@
 
 - **Pi can set Somni up for you.** Tell it "install pi-somni from github.com/Mechanacor3/pi-somni and set it up for me". It follows
   a new [setup guide](skills/somni-setup/SKILL.md): a few questions, the closest profile, your own exceptions, and the settings on
-  screen before anything is written. Later, `/skill:somni-setup` does the same.
+  screen before anything is written. Later, or if you installed it yourself, `/somni-setup` does the same, and your first session
+  with Somni says so.
 - **[Eight profiles](docs/profiles/README.md)** to start from, from one big codebase to no code at all. Each is a made-up person with
   their week, how they use Somni and a `somni.conf`. They replace the three example setups; [schedules and
   harnesses](docs/setups.md) stay where they were.
