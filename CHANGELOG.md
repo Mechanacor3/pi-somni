@@ -23,6 +23,8 @@
   and an old copy can go for the failures of the word it copies.
 - **Words are verbs.** Dreams were asked for a word for every sequence they saw three times, and got click bundles nobody called. Now a word
   has to [name a result or answer a question](docs/action-words.md#what-makes-a-good-word). One whose own tests all say it had no effect is refused.
+- **Chores are seen whole.** Somni showed dreams at most six calls of a recurring chore, and nothing at all when all of them went to the same tool, so a daily check
+  of eight logs looked like loose pairs. Now a dream sees all the calls a request took, up to 16, beside what you asked.
 - **Learning stays, and what doesn't work goes.** A word known to work can't be dropped as redundant unless another that works covers it,
   and the record that shows it works is no longer forgotten. A word dropped for failing leaves its reason to later dreams, and the
   same steps don't come back under a new name. Somni now tells you which words are new, changed or dropped, and why.

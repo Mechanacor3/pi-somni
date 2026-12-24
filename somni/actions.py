@@ -811,41 +811,52 @@ MINE_REFS = 3
 
 
 def candidates(records, words=(), *, limit=MINE_LIMIT, failed=()):
-    """Recurring runs of successful tool calls: the raw material for action words.
+    """Recurring runs of successful tool calls: the raw material for action words. First of all, everything one request took.
 
     A run is the tool calls between two user prompts in one run label, cut at any call
     that failed, was truncated, or was a Somni tool or an existing word.  Returns the
-    strongest shapes (tool sequences) of length 2-6 that occur at least twice without
-    overlapping, each with the refs of a few occurrences (ready-made gate tests) and the
+    strongest shapes (tool sequences) that occur at least twice without overlapping: of length 2-6, or longer, up to
+    MAX_CALLS, when they are all the calls a request took (``whole`` counts those, ``asked`` quotes the requests). A
+    shape that hardly occurs outside a stronger one is left out. Each comes with the refs of a few occurrences (ready-made gate tests) and the
     argument fields that vary between occurrences (the word's parameters).
     An occurrence whose record is in ``failed`` (made in a session judged failed) counts for less and is shown last.
     """
-    runs, run, label = [], [], object()
+    runs, run, label, asked, request = [], [], object(), {}, ""
+    begins = False  # nothing of this request was cut off before the run
     scanned = [r for r in records if r.get("source") in {"tool_result", "ordinary_observation"}][-MINE_SCAN:]
     # Sessions that record into one store (a sub-agent beside its parent) interleave; mine each session's own order.
     session = lambda r: next((t for t in r.get("tags", ()) if t.startswith("contributor")), "")
     for record in sorted(scanned, key=session):  # stable: each session keeps its own order
         if record.get("source") != "tool_result" or (record.get("run_label"), session(record)) != label:
-            runs.append(run)
-            run, label = [], (record.get("run_label"), session(record))
+            runs.append((run, begins))
+            run, label, begins = [], (record.get("run_label"), session(record)), True
             if record.get("source") != "tool_result":
+                request = record.get("text", "") if record.get("text", "").startswith("USER:") else ""
                 continue
+            request = ""  # another session's calls, whose request isn't known
         try:
             tool, args, _ = parse_record(record, record.get("id"))
         except ActionError:
-            runs.append(run)
-            run = []
+            runs.append((run, False))
+            run, begins = [], False
             continue
+        if tool.startswith(RESERVED_PREFIX) and not run:
+            continue  # looking something up in memory first doesn't make a request another one
         if tool.startswith(RESERVED_PREFIX) or tool in words:
-            runs.append(run)
-            run = []
+            runs.append((run, False))
+            run, begins = [], False
             continue
         run.append((record["id"], tool, args))
-    runs.append(run)
+        asked[record["id"]] = " ".join(request[5:].split())
+    runs.append((run, begins))
 
-    groups = {}
-    for run in runs:
-        for n in MINE_LENGTHS:
+    groups, whole = {}, set()
+    for run, all_of_it in runs:
+        lengths = [n for n in MINE_LENGTHS if n <= len(run)]
+        if all_of_it and 2 <= len(run) <= MAX_CALLS and asked[run[0][0]]:
+            whole.add(run[0][0])
+            lengths = sorted({*lengths, len(run)})
+        for n in lengths:
             free = {}
             for i in range(len(run) - n + 1):
                 window = run[i:i + n]
@@ -853,9 +864,10 @@ def candidates(records, words=(), *, limit=MINE_LIMIT, failed=()):
                 if i >= free.get(shape, 0):
                     groups.setdefault(shape, []).append(window)
                     free[shape] = i + n
-    found = []
+    found, lengths_of = [], {run[0][0]: len(run) for run, _ in runs if run}
     for shape, windows in groups.items():
-        if len(windows) < 2 or len(set(shape)) == 1 and len(shape) > 2:
+        entire = [w for w in windows if w[0][0] in whole and len(w) == lengths_of[w[0][0]]]
+        if len(windows) < 2 or len(set(shape)) == 1 and len(shape) > 2 and len(entire) < 2:
             continue
         keyed = {}
         for window in windows:
@@ -867,18 +879,19 @@ def candidates(records, words=(), *, limit=MINE_LIMIT, failed=()):
         bad = sum(window[0][0] in failed for window in windows)
         shown = sorted(same if len(same) >= 2 else windows, key=lambda window: window[0][0] in failed)
         found.append({"tools": list(shape), "count": len(windows), "same_args": len(same), **({"failed": bad} if bad else {}),
-                      "args": [args for _, _, args in shown[0]], "varying": varying[:12],
+                      **({"whole": len(entire), "asked": list(dict.fromkeys(asked[w[0][0]][:200] for w in entire))[-3:]} if len(entire) > 1 else {}),
+                      "windows": windows, "args": [args for _, _, args in shown[0]], "varying": varying[:12],
                       "refs": [[ref for ref, _, _ in w] for w in shown[:MINE_REFS]]})
     # Longer and more exactly repeated sequences save more turns and make easier first words.
     found.sort(key=lambda c: ((c["count"] + c["same_args"] - c.get("failed", 0)) * (len(c["tools"]) - 1), len(c["tools"])), reverse=True)
-    kept = []
+    kept, covered = [], set()
     for cand in found:
-        tools = cand["tools"]
-        # Skip a shape already covered by a kept, longer shape that occurs about as often.
-        if any(len(k["tools"]) > len(tools) and 4 * k["count"] >= 3 * cand["count"]
-               and any(k["tools"][i:i + len(tools)] == tools for i in range(len(k["tools"]) - len(tools) + 1))
-               for k in kept):
+        windows = cand.pop("windows")
+        # Skip a shape that is mostly a piece of stronger ones: too few of its occurrences lie outside theirs.
+        outside = sum(not {ref for ref, _, _ in w} <= covered for w in windows)
+        if outside < 2 or 4 * outside < len(windows):
             continue
+        covered |= {ref for w in windows for ref, _, _ in w}
         kept.append(cand)
         if len(kept) == limit:
             break

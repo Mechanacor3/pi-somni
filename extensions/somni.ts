@@ -1316,7 +1316,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	type CatalogEntry = { description: string; parameters: unknown; declared: boolean };
-	type Candidate = { tools: string[]; count: number; same_args: number; failed?: number; args: unknown[]; varying: string[]; refs: string[][] };
+	type Candidate = { tools: string[]; count: number; same_args: number; failed?: number; whole?: number; asked?: string[]; args: unknown[]; varying: string[]; refs: string[][] };
 	/** How a word calls a tool (matches actions.call_path). */
 	function callPath(tool: string) {
 		const parts = tool.split("__");
@@ -1330,7 +1330,8 @@ export default function (pi: ExtensionAPI) {
 			const repeat = c.same_args >= 2 ? `${c.count}x, ${c.same_args}x with these exact arguments` : `${c.count}x`;
 			const varying = c.varying.length ? `; arguments that vary: ${c.varying.join(", ")}` : "";
 			const failed = c.failed ? `; ${c.failed === c.count ? "all" : `${c.failed}`} in sessions judged failed` : "";
-			return `- ${repeat}: ${calls}${varying}${failed}. Refs of occurrences: ${c.refs.map((r) => r.join(" ")).join(" | ")}`;
+			const asked = c.asked?.length ? `; ${c.whole}x this was everything a request took, such as ${c.asked.map((text) => JSON.stringify(text)).join(", ")}` : "";
+			return `- ${repeat}: ${calls}${varying}${failed}${asked}. Refs of occurrences: ${c.refs.map((r) => r.join(" ")).join(" | ")}`;
 		});
 		return "\n\nRecurring sequences Somni found in the transcript (candidates for action words; each ref group is " +
 			"a ready-made test, and a varying argument is a likely parameter):\n" + lines.join("\n") + "\nThey are raw material, not a list of " +

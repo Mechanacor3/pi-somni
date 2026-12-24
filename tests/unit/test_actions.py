@@ -243,6 +243,33 @@ class ActionWordTest(unittest.TestCase):
                  for refs in top["refs"]]
         self.assertEqual(self.define(word, tests)["actions"][0]["name"], "cancel")
 
+    def test_everything_a_request_took_is_shown_whole_with_what_was_asked(self):
+        """A chore that looks in many places is one sequence, not pairs and sixes of its calls."""
+        m = self.m
+        m.set_phase("open")
+        for day, places in (("Monday", 8), ("Tuesday", 8), ("Friday", 8)):
+            m.record("ordinary_observation", f"USER: How many errors on {day}?")
+            self.tool("somni_recall", {"query": "errors"}, {})
+            for n in range(places):
+                self.tool("grep", {"path": f"service-{n}/{day}.log"}, {"count": n})
+        m.record("ordinary_observation", "USER: something else")
+        m.set_phase("closed")
+        [found] = [c for c in A.candidates(m.load().transcript) if "grep" in c["tools"]]
+        self.assertEqual((found["tools"], found["count"], found["whole"]), (["grep"] * 8, 3, 3))
+        self.assertEqual(found["asked"], ["How many errors on Monday?", "How many errors on Tuesday?", "How many errors on Friday?"])
+        source = 'def errors_on(day: str):\n    """Count a day\'s errors in every service."""\n' \
+                 '    return [rpc.grep(path="service-" + str(n) + "/" + day + ".log")["count"] for n in range(8)]'
+        self.dream({"op": "define_action", "source": source, "tests": [{"params": {"day": "Monday"}, "refs": found["refs"][0]}]})
+        # A request that a failed call interrupted isn't shown as everything it took.
+        m.set_phase("open")
+        for day in ("June", "July"):
+            m.record("ordinary_observation", f"USER: Compare {day}.")
+            self.tool("sum", {"of": day}, {"error": "busy"}, ok=False)
+            for n in range(7):
+                self.tool("sum", {"of": day, "n": n}, {})
+        m.set_phase("closed")
+        self.assertFalse([c for c in A.candidates(m.load().transcript) if "sum" in c["tools"] and c.get("whole")])
+
     def test_a_contributing_session_does_not_break_the_owners_runs(self):
         self.m.set_phase("open")
         sub = {"tags": ["contributor:sub-1"]}

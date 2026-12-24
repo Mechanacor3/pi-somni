@@ -25,10 +25,10 @@ tool, because each call in a word is a separate round trip.
 
 ## What makes a good word
 
-A word is a verb. It gets one result you would ask for, such as "cancel this booking", and knows whether it got it. Or it answers one
-question, such as "is it refundable?". Clicks that often come together aren't a word: an agent rarely calls something named
-`open_then_click`, because it never needs just that. Dreams are asked to finish this sentence before they write one: after
-`NAME(...)`, ___ is true, and the word knows because it read ___.
+A word is a verb with a result. It changes one thing you would ask for, such as "cancel this booking", and reads back whether that worked.
+Or it brings back what a request needs, such as the errors of a day from every service, and then what it returns is the result. Clicks that often come together aren't a word: an agent rarely calls something named
+`open_then_click`, because it never needs just that. Something you ask for on more than one day deserves
+its word, for the whole request and not for a pair of its calls.
 
 Two rules look after what has been learned:
 
@@ -113,7 +113,8 @@ before MCP tools register, so this listing is what lets them write words for tho
 against recorded calls, not live tools.
 
 The prompt also lists up to five **recurring sequences** that Somni mines from the transcript: runs of 2–6 successful
-calls between user prompts that occur at least twice. Each comes with its count, the argument fields that vary (likely
+calls between user prompts that occur at least twice, and longer ones, up to 16 calls, when they are everything a request took. Those are
+shown with what the user asked. A sequence that only occurs as a piece of a listed one is left out. Each comes with its count, the argument fields that vary (likely
 parameters), and the refs of a few occurrences, which serve as ready-made gate tests. For each one seen three or more times, the dream
 is asked what result it gets or what question it answers, and to write a word if it has one. The question is there because models
 rarely discover words unprompted. In one pilot, four dreams wrote none, although one sequence recurred six times with identical
