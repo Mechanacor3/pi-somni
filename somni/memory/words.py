@@ -52,6 +52,7 @@ class Words:
                 return {"op": "retire", **body}
             # The name is in the source; saying it as well, as retire_action does, is fine if it is the same one.
             needs = {"op", "source", "tests"} if kind == "define_action" else {"op", "source"}
+            operation = {key: value for key, value in operation.items() if key != "salience"}  # claims have one; a word needs none
             extra = sorted(map(str, set(operation) - {"op", "source", "tests", "name"}))
             if extra or not needs <= set(operation):
                 raise SomniError(("define_action needs exactly source and tests" if kind == "define_action" else

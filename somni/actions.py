@@ -785,7 +785,8 @@ def _replay(runtime, word, case, records, number, *, catalog=None, report=None):
         out = step(runtime, word, case["params"], history, max_calls=CALL_LIMIT, catalog=catalog)
         require(out.get("call") == {"tool": tool, "args": args},
                 f"test {number}: at {ref} the word {_describe(out)}, but the record shows "
-                f"{tool}({json.dumps(args)[:200]})")
+                f"{tool}({json.dumps(args)[:200]}). Make the call as it was made there, or leave this test out: one occurrence that "
+                "the word reproduces is enough")
         history.append({"tool": tool, "args": args, "result": result})
         used.add(tool)
     out = step(runtime, word, case["params"], history, max_calls=CALL_LIMIT, catalog=catalog)

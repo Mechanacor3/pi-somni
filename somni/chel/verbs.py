@@ -10,7 +10,7 @@ This mirrors Memento 3's agent-written executable model, but bounded:
 
 * Static policy (`check_source`): exactly one top-level `def NAME(...)`, a small
   whitelist of syntax, builtins (abs, min, max, round, int, float, str, len,
-  bool, sorted, sum, any, all, range, divmod) and names (`date`, `datetime`,
+  bool, sorted, sum, any, all, range, divmod, list, dict, enumerate, zip, isinstance) and names (`date`, `datetime`,
   `timedelta`, `floor`, `ceil`), attribute access only to a short list of
   harmless names, and nothing starting with `_`.  No imports, no I/O, no
   globals, no lambdas, no classes, no try/with/while.
@@ -42,12 +42,12 @@ CALL_CPU_SECONDS = 0.5
 PROCESS_CPU_SECONDS = 60
 PROCESS_MEMORY = 512 * 1024 * 1024
 BUILTINS = ("abs", "min", "max", "round", "int", "float", "str", "len", "bool", "sorted", "sum", "any", "all",
-            "range", "divmod")
+            "range", "divmod", "list", "dict", "enumerate", "zip", "isinstance")
 NAMES = ("date", "datetime", "timedelta", "floor", "ceil")
 ATTRIBUTES = frozenset((
     "days", "seconds", "year", "month", "day", "hour", "minute", "second", "weekday", "isoweekday",
     "fromisoformat", "date", "total_seconds", "lower", "upper", "strip", "split", "startswith", "endswith",
-    "replace", "isdigit", "get", "keys", "values", "items", "count", "index", "find", "append", "join",
+    "replace", "isdigit", "get", "keys", "values", "items", "count", "index", "find", "append", "join", "splitlines",
 ))
 NODES = (
     ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.If, ast.Assign, ast.AugAssign, ast.For,

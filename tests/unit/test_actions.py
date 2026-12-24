@@ -647,8 +647,8 @@ def test_other_booking_is_kept():
         self.assertNotIn("tried for real", self.index(), "its use says more")
 
     def test_a_refused_word_change_says_what_would_do(self):
-        with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out salience"):
-            self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1})
+        with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out gist"):
+            self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1, "gist": "x"})
         self.define()
         revise = {"op": "revise_action", "source": CANCEL.replace("report what happened", "say what happened")}
         with self.assertRaisesRegex(SomniError, "source and optionally tests; leave out reason"):
