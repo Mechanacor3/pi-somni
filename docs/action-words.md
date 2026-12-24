@@ -101,7 +101,8 @@ returns the records its calls made; the word's `define_action` test then cites t
 procedure that never succeeded step by step. The pass commits as a live pass, while the session records on. With no
 deep-sleep tools, it builds only from recorded calls, as a dream does. A deep sleep that wants to end without having used any of
 its tools is reminded once that it has them. One that used them but built nothing is shown its calls once, and asked to keep
-what they taught as a claim: which control works, how far it reaches, and which one only looks right.
+what they taught as a claim: which control works, how far it reaches, and which one only looks right. So is one that tells what it found
+in its reply and submits nothing.
 
 ## How dreams find candidates
 

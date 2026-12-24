@@ -401,6 +401,28 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn('"operation_count":0', said[5].replace(" ", ""))
         self.assertEqual(len(SomniMemory(self.work / ".pi" / "somni", "pi").load().dreams), 1)
 
+    def test_a_dream_that_only_talks_is_asked_once_for_its_pass(self):
+        self.pi.close()
+
+        def keep(body):
+            asked = text_of(body["messages"][-1].get("content"))
+            self.assertIn("Nothing is saved yet: what you say in a reply is gone after this.", asked)
+            ref = re.search(r"^\[(t\d{6})\].*TOOL lookup_fee", asked, re.M)[1]
+            claim = {"op": "add", "text": "lookup_fee knows business fares too.", "status": "uncertain", "salience": 3, "evidence": [{"ref": ref}]}
+            return [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [claim]})})]
+        self.upstream.script = plan_script({"Deep sleep.": [[("lookup_fee", {"cabin": "business", "price": 300})]], "Nothing is saved yet": [keep]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1", "SOMNI_DEEPSLEEP_TOOLS": "lookup_fee"})
+        self.pi.prompt("/somni-deepsleep")
+        self.pi.read(lambda r: r.get("type") == "tool_execution_end" and r.get("toolName") == "somni_dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual([c["text"] for c in SomniMemory(self.work / ".pi" / "somni", "pi").load().claims.values()], ["lookup_fee knows business fares too."])
+        # Asked once: a dream that still says nothing fails, as before.
+        self.upstream.script = plan_script({})
+        seen = len(self.upstream.requests)
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("method") == "notify" and "ended without a committed pass" in r.get("message", ""))
+        self.assertEqual(len(self.upstream.requests) - seen, 2)
+
     def test_what_a_deep_sleep_found_out_is_kept_without_a_word(self):
         self.pi.close()
 

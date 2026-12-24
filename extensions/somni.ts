@@ -337,6 +337,8 @@ type DreamRun = { tried?: boolean; misread?: number; from?: number; reads: numbe
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
 	notes?: string[]; // what went less well than the result shows, for the user
+	asked?: boolean; // it ended its turn without a pass and was asked for one
+	stopped?: boolean; // the user stopped it
 	held?: () => Promise<any>; // saves the last thing it submitted, if it stops after being asked to add to it
 	keepOut?: string[]; // records of a journal's day with something private in them that the user didn't allow; asked about once
 	mustAdd?: Record<string, string>; // what that comparison let in, and by which of the user's words: the next submission has to hold it
@@ -943,6 +945,27 @@ export default function (pi: ExtensionAPI) {
 		return parts;
 	}
 
+	/** The model ended its turn with nothing submitted, though it could have: it is asked once. Not after an error, or when the user stopped it. */
+	function unsaved(run: DreamRun) {
+		return !run.asked && !run.result && !run.held && !run.providerError && !run.stopped && run.kind !== "daydream" && run.submissions < DREAM_MAX_SUBMISSIONS;
+	}
+
+	async function askToSave(run: DreamRun) {
+		if (run.kind === "journal") return "Nothing is saved yet: a reply is not an entry. Call somni_journal now with the day's entry.";
+		const calls = run.kind === "deepsleep" && run.tried ? await callsOf(run) : "";
+		return "Nothing is saved yet: what you say in a reply is gone after this. Call somni_dream now with what you worked out" +
+			(calls ? `. ${KEEP_FINDINGS}${calls}` : ", or with an empty operations array if there is nothing to keep.");
+	}
+
+	/** The real calls a deep sleep made, with the record IDs it can cite. */
+	async function callsOf(run: DreamRun) {
+		const records = await getBackend().request<TranscriptRecord[]>("records_since", { count: run.from ?? 0 });
+		return records.filter((r) => r.source === "tool_result").slice(-30).map((r) => describeRecord(r, 300)).join("\n");
+	}
+	const KEEP_FINDINGS = "It needn't be an action word: a claim (add, correct or update) will do. Did your real calls show a control or call that works, what it changes and how " +
+		"far it reaches? One that looks right but changes nothing? Say so for next time and cite the records (an exact quote for verified). If they showed nothing new, submit an " +
+		"empty operations array. These are your calls:\n";
+
 	async function startDream(ctx: ExtensionCommandContext, load: () => Promise<string | (TextContent | ImageContent)[] | undefined>,
 			kind: "dream" | "wiki" | "deepsleep" | "journal"): Promise<DreamRun | undefined> {
 		const headless = ctx.mode === "print" || ctx.mode === "json";
@@ -974,6 +997,11 @@ export default function (pi: ExtensionAPI) {
 			run.started = true;
 			pi.sendMessage({ customType: "somni-dream-input", content, display: false }, { triggerTurn: true });
 			await ctx.waitForIdle();
+			if (unsaved(run)) {
+				run.asked = true;
+				pi.sendMessage({ customType: "somni-dream-input", content: await askToSave(run), display: false }, { triggerTurn: true });
+				await ctx.waitForIdle();
+			}
 			// It was asked to add something and stopped instead: what it had is still good.
 			if (!run.result && run.held) run.result = await run.held();
 			if (!run.result) throw new Error(run.error ?? (kind === "journal" ? "The journal pass ended without an entry. The model must call somni_journal."
@@ -1599,12 +1627,11 @@ ${candidateGuide(candidates)}`;
 					} : {}),
 				};
 				if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.length && !run.held && keepsNothing(params.proposal_json)) {
-					const found = run.tried ? (await backend.request<TranscriptRecord[]>("records_since", { count: run.from ?? 0 }))
-						.filter((r) => r.source === "tool_result").slice(-30) : [];
+					const found = run.tried ? await callsOf(run) : "";
 					run.held = () => backend.request("dream", pass);
 					run.submissions--;
 					return { content: asText(run.tried ? "Nothing is saved yet, and what you found out with the real tools would be lost. It needn't be an action word: a claim " +
-						"will do. These are your calls:\n" + found.map((r) => describeRecord(r, 300)).join("\n") + "\n\nDid they show a control or call that works, what it changes " +
+						"will do. These are your calls:\n" + found + "\n\nDid they show a control or call that works, what it changes " +
 						"and how far it reaches? One that looks right but changes nothing? Then call somni_dream again with an add, correct or update claim that says so for next " +
 						"time, citing those records (an exact quote for verified). If they showed nothing new, call it again with this same pass."
 						: "Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: " +
@@ -2036,7 +2063,7 @@ ${candidateGuide(candidates)}`;
 			if (state.dream) state.dream.from = (await getBackend().request<{ transcript_count: number }>("status")).transcript_count;
 			const failed = recent.records.filter((r) => r.source === "tool_result" && r.tool_ok === false).slice(-12);
 			const guide = await actionGuide();
-			const tools = DEEPSLEEP_TOOLS.length ? `Get the result by hand first, and read back that you did; then write the word that does the same and reads the same. You may call these tools for real, directly or from a draft: ` +
+			const tools = DEEPSLEEP_TOOLS.length ? `Get the result by hand first, and read back that you did; then write the word that does the same and reads the same, and try it live, which gives you the records its test needs. You may call these tools for real, directly or from a draft: ` +
 				`${DEEPSLEEP_TOOLS.join(", ")}. Every call is recorded. To try a draft, call somni_action_try with ` +
 				`{"source": "...", "live": true, "params": {...}}: it runs the draft against the real tools, call after call ` +
 				`with no model turn between them, and lists the records its calls made. When a live try confirms the effect, submit ` +
@@ -2232,7 +2259,8 @@ ${candidateGuide(candidates)}`;
 
 	pi.on("agent_settled", async () => {
 		// A pass that is still held is saved by the command that waits for this turn, which then finishes the dream.
-		if (state.dream && (state.dream.result || !state.dream.held)) await finishDream(state.dream);
+		// So is one that is about to be asked for its pass.
+		if (state.dream && (state.dream.result || !state.dream.held && !unsaved(state.dream))) await finishDream(state.dream);
 	});
 
 	pi.on("message_end", (event: any) => {
@@ -2240,6 +2268,7 @@ ${candidateGuide(candidates)}`;
 		if (run && event.message?.role === "assistant" && event.message.stopReason === "error") {
 			run.providerError = String(event.message.errorMessage ?? "provider error").slice(0, 500);
 		}
+		if (run && event.message?.role === "assistant" && event.message.stopReason === "aborted") run.stopped = true;
 		if (event.message?.role === "assistant") addUsage(event.message.usage);
 	});
 
