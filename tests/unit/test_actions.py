@@ -567,6 +567,9 @@ def test_other_booking_is_kept():
         retire = {"op": "retire_action", "reason": "cancels nothing"}
         with self.assertRaisesRegex(SomniError, f"t000001 is not a recorded run of {copy}. Its failing runs are {failed[0]}: cite those"):
             self.dream({**retire, "name": copy, "runs": ["t000001"]})
+        # Describing either of them more modestly is no new copy.
+        modest = CANCEL.replace("Cancel a booking only when it is refundable, and report what happened", "Ask for a cancellation")
+        self.dream({"op": "revise_action", "source": modest}, {"op": "revise_action", "source": modest.replace("cancel_if_refundable", copy), "tests": TESTS})
         # Naming the outcome that says it failed is naming the runs it judged; both words go in one pass.
         dream = self.dream({**retire, "name": "cancel_if_refundable", "runs": [verdict]}, {**retire, "name": copy, "runs": failed})
         self.assertEqual([(op["name"], op["runs"]) for op in dream["actions"]], [("cancel_if_refundable", failed), (copy, failed)])

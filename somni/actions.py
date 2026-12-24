@@ -698,7 +698,9 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
         require(not outside, f"{', '.join(outside)} not in SOMNI_ACTION_TOOLS")
     problems = _call_problems(info, others)
     require(not problems, f"{name} " + "; ".join(problems))
-    twin = next((other for other, w in others.items() if same_steps(w["source"], source)), None)
+    # A word that has a copy already may still get a better name for its parameters or a truer description.
+    reworded = replacing is not None and same_steps(words[replacing]["source"], source)
+    twin = None if reworded else next((other for other, w in others.items() if same_steps(w["source"], source)), None)
     require(lenient or twin is None, f"{name} does exactly what {twin} does, under another name. If {twin} works, call it; if it "
             "doesn't, revise it")
     word = {"name": name, "description": info["description"], "params": info["params"], "source": source,

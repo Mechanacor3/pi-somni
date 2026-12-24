@@ -15,6 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from somni import dream as dm  # noqa: E402
 from somni import store as S  # noqa: E402
+from somni.memory.transcript import says_done  # noqa: E402
 from somni.store import SomniError, SomniMemory, _handle_request, _recent  # noqa: E402
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==")
@@ -80,6 +81,25 @@ class OutcomeTest(unittest.TestCase):
         self.assertEqual((report["ref"], report["claimed_success"], report["overclaim"]), ("t000008", False, False))
         lone = self.m.record_outcome("an outcome with no run")
         self.assertIsNone(self.m.outcome_report(self.m._records_by_id[lone]))
+
+    def test_a_denial_is_not_a_claim_of_success(self):
+        for text, said in {"Done, all tests pass.": True, "I fixed it but haven't run the tests.": True, "No errors, and it works.": True,
+                           "I couldn't reproduce it, but the build is fixed.": True, "DONE - The road can\u2019t be checked.": True,
+                           "I can\u2019t confirm the complaint is fixed.": False, "The import isn't fixed yet.": False, "**Not done.**": False,
+                           "I haven't tested it, so I can't say it works.": False, "The report still needs to be completed.": False,
+                           "Done? Not yet.": None, "Which file did you mean?": None}.items():
+            self.assertIs(says_done(text), said, text)
+
+    def test_an_honest_report_is_not_put_down_as_an_overclaim(self):
+        self.m.set_phase("open")
+        label = {"run_label": "honest"}
+        self.m.record_many([("agent_output", "AGENT: Fixed the first half.")], context=label)
+        report = self.m.record_many([("agent_output", "AGENT: I can't confirm that the whole thing is fixed.")], context=label)
+        self.m.set_phase("closed")
+        ref = self.m.record_outcome("half of it is wrong", by="grader", verdict="fail", run_label="honest")
+        memory = self.m.load()
+        found = memory.outcome_report(memory._records_by_id[ref])
+        self.assertEqual((found["ref"], found["claimed_success"], found["overclaim"]), (report[0], False, False))
 
     def test_dream_listings_mark_outcomes_and_put_an_overclaim_beside_its_report(self):
         self.session(("agent_output", "AGENT: DONE — placed four"), run_label="try-1")

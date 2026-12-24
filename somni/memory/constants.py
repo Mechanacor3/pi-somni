@@ -102,6 +102,10 @@ OUTCOME_SCAN = 400  # records before an outcome searched for the agent report it
 OUTCOME_REPORT_CHARS = 400
 SUCCESS_CLAIM = re.compile(r"\b(done|fixed|finished|completed?|succeed(?:s|ed)?|success(?:ful(?:ly)?)?|passe[sd]|"
                            r"(?:tests?|checks?|it) pass|works|resolved|solved)\b|\u2705|\u2713", re.I)
+# "I can't confirm it is fixed" claims nothing. A denial reaches to the end of its clause; "no errors and it works" is fine.
+CLAUSE_END = re.compile(r"[.!?;:\n\u2014]|,|\b(?:but|so|then)\b", re.I)
+DENIAL = re.compile(r"\b(?:not|never|cannot|cant|unable|nothing|none|neither|nor|fail(?:s|ed)? to|if|whether|until|unless|"
+                    r"(?:needs?|remains?|ha[sd]|have|left) to be)\b|n['\u2019]t\b|\b(?:no|without)\b(?!.*\band\b)", re.I | re.S)
 STATUSES = {"verified", "uncertain"}
 FILES = ("manifest.json", "state.json", "transcript.jsonl", "notes.jsonl", "dreams.jsonl", "memory.lock")
 VERIFIED_FILES = (*FILES, "wiki.jsonl", "journal.jsonl", ".transaction.json", AMNESIA_READY)

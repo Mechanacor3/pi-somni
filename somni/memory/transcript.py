@@ -5,8 +5,8 @@ from collections import Counter
 
 from .clock import _now, _stamp
 from .constants import (
-    DEFAULT_IMAGE_BYTES, MAX_CALL_MS, MAX_IMAGE_BYTES, MAX_RECORD_CALLS, MAX_RECORD_IMAGES, OUTCOME_REPORT_CHARS,
-    OUTCOME_SCAN, OUTCOME_VERDICTS, PERSONAL, SCHEMA, SHOWN_ID, SOURCES, SUCCESS_CLAIM,
+    CLAUSE_END, DEFAULT_IMAGE_BYTES, DENIAL, MAX_CALL_MS, MAX_IMAGE_BYTES, MAX_RECORD_CALLS, MAX_RECORD_IMAGES,
+    OUTCOME_REPORT_CHARS, OUTCOME_SCAN, OUTCOME_VERDICTS, PERSONAL, SCHEMA, SHOWN_ID, SOURCES, SUCCESS_CLAIM,
 )
 from .errors import SomniError
 from .evidence import _strip_personal
@@ -56,6 +56,21 @@ def _user_words(record):
     contributor's prompt (a sub-agent's "user" is the agent that started it). Source and tags survive forgetting, so this holds on reload."""
     return record.get("source") == "ordinary_observation" and not any(
         tag == "contributor" or tag.startswith("contributor:") for tag in record.get("tags", []))
+
+
+def says_done(text):
+    """Whether a report claims success (True), says that it isn't there (False), or neither (None)."""
+    denied, start = None, 0
+    for end in [*CLAUSE_END.finditer(text), None]:
+        clause = text[start:end.start() if end else len(text)]
+        start = end.end() if end else start
+        if end and end[0] == "?":
+            continue
+        for claim in SUCCESS_CLAIM.finditer(clause):
+            if not DENIAL.search(clause[:claim.start()]):
+                return True
+            denied = False
+    return denied
 
 
 class Transcript:
@@ -256,7 +271,7 @@ class Transcript:
 
     def outcome_report(self, record):
         """The agent's report an outcome judges: in the same run (or, with no run label, among unlabelled records),
-        before the outcome, the last agent output that claims success, else the last agent output. None if none."""
+        before the outcome, the last agent output that says whether it worked, else the last agent output. None if none."""
         position = record["seq"] - 1
         label = record.get("run_label")
         last = claimed = None
@@ -270,8 +285,8 @@ class Transcript:
             if earlier["source"] != "agent_output":
                 continue
             last = last or earlier
-            if SUCCESS_CLAIM.search(earlier["text"]):
-                claimed = earlier
+            if (said := says_done(earlier["text"])) is not None:
+                claimed = earlier if said else None
                 break
         chosen = claimed or last
         if chosen is None:
