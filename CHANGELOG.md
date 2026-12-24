@@ -1,6 +1,6 @@
 # Release notes
 
-## 0.15.0 (unreleased)
+## 0.15.0 (2026-12-24)
 
 - **Pi can set Somni up for you.** Tell it "install pi-somni from github.com/Mechanacor3/pi-somni and set it up for me". It follows
   a new [setup guide](skills/somni-setup/SKILL.md): a few questions, the closest profile, your own exceptions, and the settings on
@@ -51,6 +51,8 @@
 - **Somni says what went wrong.** You are now told when the model doesn't answer a check of new memories or of your privacy
   settings, when the journal can't be brought up to date, and when a word can't load because a tool is missing. A daydream or
   journal entry that is asked to add something and stops instead is saved as it was.
+- **Known limits.** One dream alone often still leaves a daily chore without its word; a few nights usually get there. And a word that
+  is proven doesn't make the agent better at judging its own work: tell Somni the [outcome](docs/outcomes.md) when you know it.
 - **For developers.** `python3 tests/profiles.py v0.14.2` lists which profiles a change touches, and
   [each has an opinion](docs/profiles/README.md#asking-them-about-a-change) to weigh.
 
