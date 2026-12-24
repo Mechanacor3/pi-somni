@@ -89,7 +89,7 @@ cited record gets back the digests that record does have.
 
 A submission whose operations are all rejected commits nothing, lists each operation's reason, and says how many
 attempts are left. So does one with some valid operations, until the last attempt, which commits those and lists the
-rest. With `SOMNI_LENIENT_IMAGE_EVIDENCE=1`, a citation whose image is wrong or wasn't viewed keeps its `{ref}`. A verified claim
+rest, and saves a verified claim as `uncertain` when only the form of its evidence is wrong (no quote, or a picture that wasn't viewed). With `SOMNI_LENIENT_IMAGE_EVIDENCE=1`, a citation whose image is wrong or wasn't viewed keeps its `{ref}`. A verified claim
 left without a quote or image becomes uncertain, and the pass records each change in `image_downgrades`.
 
 ### Failed and interrupted dreams

@@ -97,6 +97,23 @@ class DreamRobustness(unittest.TestCase):
         out = self.request("dream", {"proposal_json": json.dumps({"schema": 1, "operations": fixed})}, viewed)
         self.assertEqual((out["added_count"], out["rejected_count"]), (1, 0))
 
+    def test_the_last_attempt_saves_a_claim_whose_evidence_has_the_wrong_form_as_uncertain(self):
+        ops = lambda: [self.claim([{"ref": self.shot, "image_sha256": self.digest}]), self.claim([{"ref": self.again}]),  # noqa: E731
+                       self.claim([{"ref": self.again, "quote": "words nobody said"}])]
+        ask = lambda **args: self.request("dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops()}), **args}, set())  # noqa: E731
+        with self.assertRaisesRegex(SomniError, "all 3 operation"):
+            ask(check=True)
+        out = ask(last_try=True)
+        self.assertEqual((out["added_count"], out["rejected_count"]), (2, 1), "a quote that isn't there is no matter of form")
+        self.assertEqual([c["status"] for c in SomniMemory(self.ws, "s").load().claims.values()], ["uncertain", "uncertain"])
+
+    def test_a_deep_sleep_has_seen_the_pictures_of_its_own_calls(self):
+        proposal = {"proposal_json": json.dumps({"schema": 1, "operations": [self.claim([{"ref": self.again, "image_sha256": self.digest}])]})}
+        at = self.m.load()._records_by_id[self.again]["seq"]
+        with self.assertRaisesRegex(SomniError, "view the cited image"):
+            self.request("dream", {**proposal, "seen_from": at}, set())
+        self.assertEqual(self.request("dream", {**proposal, "seen_from": at - 1}, set())["added_count"], 1)
+
     def test_a_bad_claim_status_or_salience_names_the_field_and_its_allowed_values(self):
         cases = {"claim status must be one of uncertain, verified; got 'confirmed'": {"status": "confirmed"},
                  "claim salience must be an integer from 1 to 5; got '4'": {"salience": "4"},

@@ -30,7 +30,8 @@
   with a word that works, a claim, or both.
 - **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
 - **Fewer dreams lost to a slip.** Unreadable JSON no longer uses up one of a dream's three attempts (twice at most), text from a JSON
-  result can be quoted as it reads, a refused word change says what would be accepted, and a deep sleep is told which tools it has.
+  result can be quoted as it reads, a refused word change says what would be accepted, and a deep sleep is told which tools it has. On its last attempt a claim is saved as uncertain when
+  only the form of its evidence is wrong, and a deep sleep may cite the pictures its own calls brought back.
 - **A deep sleep keeps what it found out.** If it built no word, everything its real calls had shown was lost, even a control that turned
   out to work. Now it is asked once whether that belongs in a [claim](docs/action-words.md#deep-sleep-building-words-with-real-tools).
 - **A dream that only talks is asked for its pass.** Some told what they had learned in their reply and saved nothing. Dreams, deep sleeps and

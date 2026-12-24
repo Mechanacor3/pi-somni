@@ -1613,7 +1613,9 @@ ${candidateGuide(candidates)}`;
 					...(run.kind === "wiki" ? { wiki_only: true } : {}),
 					// While attempts remain, a pass with a rejected operation commits nothing and comes back with every
 					// reason, so the dream can fix it. The last attempt commits what is valid.
-					...(run.submissions < DREAM_MAX_SUBMISSIONS ? { check: true } : {}),
+					// It also saves a claim as uncertain when only the form of its evidence is wrong.
+					...(run.submissions < DREAM_MAX_SUBMISSIONS ? { check: true } : { last_try: true }),
+					...(run.kind === "deepsleep" && run.from !== undefined ? { seen_from: run.from } : {}),
 					...(LENIENT_IMAGE_EVIDENCE ? { lenient_images: true } : {}),
 					...(run.kind === "deepsleep" || run.live ? { live: true } : {}),
 					...(run.through ? { through: run.through } : {}),

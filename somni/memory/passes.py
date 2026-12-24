@@ -28,12 +28,18 @@ def _dream_request(s, args, check_only=False):
         actions = _dream_actions(args)
         actions["reserved"] = sorted(set(actions["reserved"]) | set(memory.load().action_tool_catalog()))
     parsed = _proposal(args)
+    if args.get("last_try") is True:
+        _soften(parsed)
+    viewed = s.viewed
+    if isinstance(args.get("seen_from"), int):  # a deep sleep saw the pictures its own calls brought back
+        viewed = {*s.viewed, *((record["id"], image["sha256"]) for record in memory.load().transcript[max(0, args["seen_from"]):]
+                               for image in record.get("images") or ())}
     if args.get("check") is True and isinstance(args.get("allowed"), dict):
         _require_allowed(parsed, args["allowed"])
     if args.get("check") is True:
         _refuse_needless_skips(parsed)
-    options = {"partial": True, "allow_empty": True, "check": args.get("check") is True, "viewed_images": s.viewed,
-               "lenient_images": args.get("lenient_images") is True, "actions": actions, "snapshot": _snapshot(s, args)}
+    options = {"partial": True, "allow_empty": True, "check": args.get("check") is True, "viewed_images": viewed,
+               "lenient_images": args.get("lenient_images") is True or args.get("last_try") is True, "actions": actions, "snapshot": _snapshot(s, args)}
     personal = s.personal if night else None  # a daydream leaves personal memory to the night
     reviewed = _reviewed_records(memory, personal, args)
     checks = None
@@ -56,6 +62,14 @@ def _dream_request(s, args, check_only=False):
     if forgets:
         problem = _keen_problem(_keen_sync(memory, s.personal)) or problem  # tonight's privacy verdicts: who joins, who leaves
     return {**_summary(dream, layered), **({"keen_problem": problem} if problem else {})}
+
+
+def _soften(proposal):
+    """On a dream's last attempt a claim isn't lost for evidence it cites without a quote: it is saved as uncertain."""
+    for op in proposal["operations"] if isinstance(proposal, dict) and isinstance(proposal.get("operations"), list) else ():
+        evidence = op.get("evidence") if isinstance(op, dict) and op.get("status") == "verified" else None
+        if isinstance(evidence, list) and any(isinstance(item, dict) and not {"quote", "image_sha256"} & set(item) for item in evidence):
+            op["status"] = "uncertain"
 
 
 def _proposal(args):
