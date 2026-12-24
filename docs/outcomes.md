@@ -45,7 +45,7 @@ without `--run-label`, records with no run label), stopping at an earlier outcom
 2. the last agent message.
 
 When the verdict is `fail` and the agent had claimed success, the pair is an **overclaim**: the agent said it was done,
-and it wasn't.
+and it wasn't. "I can't confirm that it is fixed" is no such claim, and neither is "not done yet".
 
 ## What dreams do with them
 
