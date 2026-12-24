@@ -131,7 +131,7 @@ class Words:
         A run of an older version of the word, or on an older Somni, is marked `stale` with the reason.
         """
         A = _action_module()
-        words, verdicts = self.action_words(), self.verdicts()
+        words, verdicts, same = self.action_words(), self.verdicts(), self._same_code(names)
         recent = {name: [] for name in names}
         for record in reversed(self.transcript[-scan:]):
             match = record.get("source") == "tool_result" and A.RECORD.match(record.get("text", ""))
@@ -140,7 +140,7 @@ class Words:
             args, body, value = _word_result(record["text"], match)
             # Convention: a word returns a top-level boolean `confirmed` when a read-back proved its effect (or not).
             confirmed = value.get("confirmed") if isinstance(value, dict) else None
-            stale = self._run_staleness(record, words.get(match[1]))
+            stale = self._run_staleness(record, words.get(match[1]), same[match[1]])
             recent[match[1]].append({"ref": record["id"], "ok": record.get("tool_ok") is not False, "args": args,
                                      "result": body[:300], "confirmed": confirmed if isinstance(confirmed, bool) else None,
                                      **({"calls": record["calls"]} if record.get("calls") else {}),
@@ -150,25 +150,38 @@ class Words:
 
     def word_verdicts(self, names):
         """{word: {"pass": n, "fail": n, "mixed": n}}: how outcomes judged the runs (sessions) that used each word's current
-        source. A failed session doesn't prove that every word in it is bad; a word that only ever ran in failed ones
+        code. A failed session doesn't prove that every word in it is bad; a word that only ever ran in failed ones
         deserves a look, however smoothly its calls went."""
         A = _action_module()
-        words, verdicts, seen = self.action_words(), self.verdicts(), {name: {} for name in names}
+        verdicts, same, seen = self.verdicts(), self._same_code(names), {name: {} for name in names}
         for record in self.transcript:
             if record["id"] in verdicts and (match := A.RECORD.match(record.get("text", ""))) and match[1] in seen \
-                    and isinstance(record.get("word"), dict) and self._run_staleness(record, words.get(match[1])) != OLD_SOURCE:
+                    and isinstance(record.get("word"), dict) and record["word"].get("source") in same[match[1]]:
                 judged = verdicts[record["id"]]
                 seen[match[1]][judged["ref"]] = judged["verdict"]
         return {name: {verdict: list(by.values()).count(verdict) for verdict in ("pass", "fail", "mixed")}
                 for name, by in seen.items() if by}
 
+    def _same_code(self, names):
+        """{word: the source digests that do what the word does now}: a new description or parameter name isn't a new word,
+        so what is known about the old one still holds."""
+        A = _action_module()
+        words = self.action_words()
+        out = {name: {A.source_hash(words[name]["source"])} if name in words else set() for name in names}
+        for dream in self.dreams:
+            for event in dream.get("actions", ()):
+                name, source = event.get("name"), event.get("source")
+                if name in out and name in words and source and A.same_steps(source, words[name]["source"]):
+                    out[name].add(A.source_hash(source))
+        return out
+
     @staticmethod
-    def _run_staleness(record, word):
+    def _run_staleness(record, word, same):
         """Why a word run no longer describes the current word on the current Somni, or None."""
         stamp = record.get("word")
         if not isinstance(stamp, dict):
             return "unstamped run (recorded before runs carried versions)"
-        if word is not None and stamp.get("source") != _action_module().source_hash(word["source"]):
+        if word is not None and stamp.get("source") not in same:
             return OLD_SOURCE
         if stamp.get("somni") != SOMNI_VERSION:
             return f"older Somni ({stamp.get('somni')})"

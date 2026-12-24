@@ -540,7 +540,10 @@ def test_other_booking_is_kept():
         # One session that passed is enough to name it again, with what is known about it.
         self.session("three", "pass", {"cancelled": True})
         self.assertIn("most reliable: cancel_if_refundable (4/4 without an error, effect not checked)", self.index())
-        # A revision starts with a clean record.
+        # What is known about a word survives a new description; new code starts with a clean record.
+        self.dream({"op": "revise_action", "source": CANCEL.replace("report what happened", "say what happened")})
+        self.assertIn("1 of 3 judged sessions that used this version passed", self.index())
+        self.assertNotIn("stale", json.dumps(self.m.action_workbench()["cancel_if_refundable"]["runs"]))
         self.dream({"op": "revise_action", "source": CANCEL.replace("not refundable", "kept")})
         self.assertNotIn("judged", self.index())
 

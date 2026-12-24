@@ -62,10 +62,14 @@ It is also told that an overclaim pair is the most useful thing to learn from: i
 have checked before reporting success, and cite both records. An exact quote from an outcome can back a `verified`
 claim, like any other record.
 
+When outcomes keep naming the same thing that is still wrong and nobody has tried to change it, the dream is asked to write that
+down as the next step: an uncertain claim that starts with "Untried:". The next session can then try it.
+
 ## Where they show up
 
 - **The index.** Up to three outcomes that no dream has reviewed yet are listed at the top, so the next session sees
   "no line of four" even before tonight's dream. A claim that cites an outcome is marked `outcome-backed`.
+- **Action words.** A verdict also counts for the [words used in that session](action-words.md#a-word-that-runs-but-does-nothing).
 - **Recall.** `somni_recall` says which of a claim's evidence came from outcomes:
   `n000012 [verified; 2 cited; outcome-backed (t000412)] ...`.
 - **Status.** `status --json` counts `outcomes`: `records`, `by_verdict`, `overclaims`, and how many are

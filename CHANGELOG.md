@@ -10,11 +10,21 @@
   their week, how they use Somni and a `somni.conf`. They replace the three example setups; [schedules and
   harnesses](docs/setups.md) stay where they were.
 - **What you allow holds everywhere.** `privacy.keep` reached the night dream only; daydreams and the journal left those things out
-  all the same. Now they keep them too.
+  all the same. Now they keep them too, and the journal is told which of the day's messages stay out.
 - **...or in one project.** When you allow something or put it off limits, Pi asks whether you mean every project or
   this one. The second goes in [a file of your own](docs/privacy.md#everywhere-or-in-one-project) that a cloned repository can't touch.
 - **Yolo: keep everything.** [`/somni-privacy`](docs/privacy.md#keep-everything) shows and changes what Somni may remember, and can
   turn the filter off altogether, secrets included, here or everywhere. Off limits stays off limits. It is off only if you say so.
+- **Action words that run but do nothing are found out.** Somni called a word "most reliable" when its calls gave no error, even
+  after every session that used it had been [judged failed](docs/outcomes.md). Now the index, dreams and `/somni-doctor` say
+  [how those sessions ended](docs/action-words.md#a-word-that-runs-but-does-nothing), such a word is no longer recommended, and you
+  are told after the dream. A live try says so when nothing shows that a draft worked. A copy of a word under a new name is refused.
+- **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
+- **A clue nobody acted on becomes the next step.** When every verdict names the same problem, the dream now writes it down as
+  something to try, instead of "may not be the cause".
+- **Somni says what went wrong.** You are now told when the model doesn't answer a check of new memories or of your privacy
+  settings, when the journal can't be brought up to date, and when a word can't load because a tool is missing. A daydream or
+  journal entry that is asked to add something and stops instead is saved as it was.
 - **For developers.** `python3 tests/profiles.py v0.14.2` lists which profiles a change touches, and
   [each has an opinion](docs/profiles/README.md#asking-them-about-a-change) to weigh.
 

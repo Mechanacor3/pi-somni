@@ -698,7 +698,7 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
         require(not outside, f"{', '.join(outside)} not in SOMNI_ACTION_TOOLS")
     problems = _call_problems(info, others)
     require(not problems, f"{name} " + "; ".join(problems))
-    twin = next((other for other, w in others.items() if _same_steps(w["source"], source)), None)
+    twin = next((other for other, w in others.items() if same_steps(w["source"], source)), None)
     require(lenient or twin is None, f"{name} does exactly what {twin} does, under another name. If {twin} works, call it; if it "
             "doesn't, revise it")
     word = {"name": name, "description": info["description"], "params": info["params"], "source": source,
@@ -744,7 +744,7 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     return word, dropped
 
 
-def _same_steps(one, other):
+def same_steps(one, other):
     """Whether two words do the same, whatever they and their parameters are called and their docstrings say."""
     def steps(source):
         fn = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef))

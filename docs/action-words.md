@@ -127,8 +127,29 @@ effect". The run record helps an agent keep using a word that works after an unr
 
 The section opens with an instruction rather than a heading, for example: `You have 18 learned action words; most
 reliable: turn_direct (10/10 confirmed), ... When one fits the next step, call it instead of making its tool calls one
-by one.` In one benchmark, agents called words only when told to, even with the words listed. Agents tend to act on
+by one.` A word without `confirmed` is named as `3/3 without an error, effect not checked`. In one benchmark, agents called words only when told to, even with the words listed. Agents tend to act on
 the index rather than scan their tool list.
+
+## A word that runs but does nothing
+
+A call without an error isn't success. A word can click the wrong button every time and never fail. Somni looks at three things:
+
+- **What the word says.** One that returned `confirmed: false` more often than `true` is not called reliable.
+- **What happened to the sessions that used it.** When an [outcome](outcomes.md) judges a session, that verdict also counts for the
+  words used in it. The index then says, for example, `0 of 4 judged sessions that used this version passed, so check its effect
+  yourself`, and doesn't recommend the word. The dream sees the same beside the word and its runs, and may repair it or retire it on
+  those grounds. Somni never does that by itself: a session can fail for another reason. New code starts with a clean record; a new
+  description doesn't.
+- **What a live try shows.** In deep sleep, a draft that returns no `confirmed` is answered with "nothing here shows that it worked".
+
+You hear about it too. After a night dream Somni names words that were only used in failed sessions, two or more of them, and
+`/somni-doctor` lists them, along with words that mostly report no effect.
+
+An outcome counts for the run whose label it carries. Without a label it counts only for the last turn, because nobody said which
+work it was about.
+
+A word with the same steps as another is refused, whatever it is called. Sequences from sessions that were judged failed count for
+less when Somni looks for new words, and the dream is told where they come from.
 
 ## Use statistics
 

@@ -269,6 +269,7 @@ def _git_check(report, workspace):
 
 def check_features(report, values, memory, store, session):
     from somni import actions as A
+    from somni.memory.words import OLD_SOURCE
     words = memory.action_words() if memory else {}
     try:
         catalog = set(memory.action_tool_catalog()) if memory else set()
@@ -312,7 +313,7 @@ def check_features(report, values, memory, store, session):
                            "passed. It may run without doing what it says",
                            f"read actions/{name}.py, try it yourself, and correct or delete the file; or ask the next /somni-dream to repair it")
         for name, runs in sorted(memory.word_runs(words, per_word=10).items()):
-            runs = [run for run in runs if run.get("stale") != "older source of this word"]
+            runs = [run for run in runs if run.get("stale") != OLD_SOURCE]
             denied = sum(run["confirmed"] is False for run in runs)
             if denied >= 3 and denied * 2 > len(runs):
                 report.add("warn", "features", f"action word {name} said {denied} of its last {len(runs)} times that it had no effect",
