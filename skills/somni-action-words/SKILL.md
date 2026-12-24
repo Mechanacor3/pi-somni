@@ -1,6 +1,6 @@
 ---
 name: somni-action-words
-description: Somni action words are learned procedures that appear in your tool list as ordinary tools; call one by its name like any other tool. (rpc.TOOL(...) is only how a word's Python source calls tools, written during a Somni dream; it is never a tool you can call.) Use when a tool says "Learned action word", when writing or repairing one in a Somni dream (define_action, revise_action, retire_action), or when reading or editing files in Somni's actions folder.
+description: Somni action words are learned procedures that appear in your tool list as ordinary tools; call one by its name like any other tool. (rpc.TOOL(...) is only how a word's Python source calls tools, written during a Somni dream; it is never a tool you can call.) Calling one needs nothing from this skill. Use it when writing or repairing one in a Somni dream (define_action, revise_action, retire_action), or when reading or editing files in Somni's actions folder.
 ---
 
 # Somni action words
