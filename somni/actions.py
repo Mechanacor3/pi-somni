@@ -405,8 +405,15 @@ for _line in sys.stdin:
             _t = _req["selftest"]
             _catalog = _req.get("catalog") or _catalog
             _g, _fn = _words[_t["name"]]
-            _tg = {"__builtins__": _safe, **_env, _t["name"]: _fn,
-                   "replay": lambda *refs: _Replay(_g, list(refs), _t["records"])}
+            _seen, _at = [], []
+            def _word(*args, **kwargs):  # so the gate can compare what it returned with what the user was told
+                _value = _fn(*args, **kwargs)
+                _seen.append({"refs": list(_at), "returned": _plain(_value)})
+                return _value
+            def _start(*refs):
+                _at[:] = refs
+                return _Replay(_g, list(refs), _t["records"])
+            _tg = {"__builtins__": _safe, **_env, _t["name"]: _word, "replay": _start}
             exec(compile(_t["source"], "<self-tests>", "exec"), _tg)
             signal.setitimer(signal.ITIMER_PROF, _cpu)
             try:
@@ -414,7 +421,7 @@ for _line in sys.stdin:
             finally:
                 signal.setitimer(signal.ITIMER_PROF, 0)
                 _g["rpc"] = None
-            _out = {"ok": True}
+            _out = {"ok": True, "seen": _seen[:8]}
         else:
             _catalog = _req.get("catalog") or _catalog
             _g, _fn = _words[_req["run"]]
@@ -474,13 +481,15 @@ class ActionRuntime:
         require(reply.get("ok"), reply.get("error", "action word failed"))
         return reply
 
-    def selftest(self, name, source, fn, records, catalog=None):
-        """Run one self-test; returns None when it passes, else the failure message."""
+    def selftest(self, name, source, fn, records, catalog=None, seen=None):
+        """Run one self-test; returns None when it passes, else the failure message. ``seen`` gets what the word returned in it."""
         require(name in self.words, f"unknown action word {name}")
         if self.proc is None:
             self._start()
         reply = self._send({"selftest": {"name": name, "source": source, "fn": fn, "records": records},
                             "catalog": catalog})
+        if seen is not None:
+            seen.extend(reply.get("seen", ()))
         return None if reply.get("ok") else reply.get("error", "self-test failed")
 
     def close(self):
@@ -729,10 +738,11 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
                 tried = True
         for test in info["selftests"]:
             parsed = {ref: list(parse_record(records.get(ref), ref)) for refs in test["replays"] for ref in refs}
-            failure = runtime.selftest(name, info["tests_runtime"], test["name"], parsed, catalog)
+            seen = []
+            failure = runtime.selftest(name, info["tests_runtime"], test["name"], parsed, catalog, seen)
             require(failure is None, f"self-test {test['name']} failed: {str(failure)[:400]}")
             if report is not None:
-                report.append({"selftest": test["name"], "passed": True})
+                report.extend({"selftest": test["name"], "passed": True, **row} for row in seen or [{}])
             exercised |= {parsed[ref][0] for refs in test["replays"] for ref in refs}
             cited.extend(ref for refs in test["replays"] for ref in refs)
     if not lenient:

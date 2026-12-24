@@ -27,6 +27,7 @@
   of eight logs looked like loose pairs. Now a dream sees all the calls a request took, up to 16, beside what you asked.
 - **Words may be written in ordinary Python.** `results[name] = ...`, `.append`, `.join`, dict comprehensions and f-strings were refused, and dreams gave up good
   drafts over it.
+- **A word has to give the answer you got.** If the numbers it returns differ from those you were told in the turns it is built from, it is refused.
 - **Learning stays, and what doesn't work goes.** A word known to work can't be dropped as redundant unless another that works covers it,
   and the record that shows it works is no longer forgotten. A word dropped for failing leaves its reason to later dreams, and the
   same steps don't come back under a new name. Somni now tells you which words are new, changed or dropped, and why.

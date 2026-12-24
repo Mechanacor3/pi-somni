@@ -1435,7 +1435,7 @@ def test_places_one_block():
         assert result["placed"] == 1
 \`\`\`
   Inside replay(...), the word's calls must match those records, in order, and get their recorded results.
-- somni_action_try {"source":..., "tests"?:[...]} dry-runs the gate and returns what each test's call returned, or the first error; {"inspect":"rpc.mcp.SERVER"} lists tools with signatures. Nothing is saved. When a draft is refused, change what the message names and try it again; don't give the word up for it. When it passes, compare what it returned with what the user was told that time: a tool often returns text, and len(text) counts its characters, not its lines or matches. A word that gives another answer is wrong, however well it runs.
+- somni_action_try {"source":..., "tests"?:[...]} dry-runs the gate and returns what each test's call returned, or the first error; {"inspect":"rpc.mcp.SERVER"} lists tools with signatures. Nothing is saved. When a draft is refused, change what the message names and try it again; don't give the word up for it. When it passes, compare what it returned with "user_was_told", the answer of that time. A tool often returns text: len(text) counts its characters, and its last line may be a summary, not a match. A word that gives another answer is wrong, however well it runs, and is refused when its numbers differ.
 
 Words run in task sessions, so they may call tools marked "(task sessions)" even though this dream cannot.
 

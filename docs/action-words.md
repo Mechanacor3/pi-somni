@@ -70,7 +70,7 @@ and then return. Together the tests must exercise every tool the word calls. `re
 32 words.
 
 The **dream workbench** in the dream prompt shows each word's source, tests, dependencies, and up to three recent runs
-from the transcript, ok or failed, with the result or error. A word whose every test returns `confirmed: false` is refused. `somni_action_try` (dream-only) dry-runs the gate on a
+from the transcript, ok or failed, with the result or error. A word whose every test returns `confirmed: false` is refused. So is one that returns other numbers than the user was told in those turns (`auth: 21` where the answer was 20). `somni_action_try` (dream-only) dry-runs the gate on a
 draft and returns each test's returned value or the first error, or inspects an rpc path. Nothing is saved.
 
 **Dependencies.** Word files, the index line, and the dream listing show which words use which. Retiring a word that

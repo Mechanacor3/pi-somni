@@ -243,6 +243,26 @@ class ActionWordTest(unittest.TestCase):
                  for refs in top["refs"]]
         self.assertEqual(self.define(word, tests)["actions"][0]["name"], "cancel")
 
+    def test_a_word_that_gives_another_answer_than_the_user_got_is_refused(self):
+        m = self.m
+        m.set_phase("open")
+        refs = []
+        for day, said in (("Monday", "auth: 2 errors"), ("Tuesday", "- **auth**: 1")):
+            m.record("ordinary_observation", f"USER: Errors on {day}?")
+            refs.append(m.record("tool_result", f'TOOL grep({{"day":"{day}"}}) -> a\nb\n[2 matches]', tool_ok=True))
+            m.record("agent_output", f"AGENT: {said}")
+        m.record("ordinary_observation", "USER: thanks")
+        m.record("agent_output", "AGENT: auth 7")
+        m.set_phase("closed")
+        source = 'def errors_on(day: str):\n    """Count errors."""\n    return {"auth": len(rpc.grep(day=day).splitlines())%s}'
+        case = lambda n, day: {"params": {"day": day}, "refs": [refs[n]]}  # noqa: E731
+        with self.assertRaisesRegex(SomniError, f"another answer than the user got \\(auth: 3 instead of 2, in the turn of {refs[0]}"):
+            self.define(source % "", [case(0, "Monday")])
+        own = "from rpc import replay\n\n" + source % "" + f'\n\ndef test_it():\n    with replay("{refs[0]}"):\n        assert errors_on(day="Monday")["auth"] == 3'
+        with self.assertRaisesRegex(SomniError, "auth: 3 instead of 2"):
+            self.define(own, [])  # its own test can't vouch for it
+        self.define(source % " - 1", [case(1, "Tuesday"), case(0, "Monday")])  # right once: the agent was wrong the other time
+
     def test_a_word_may_fill_a_local_dict_or_list(self):
         source = 'def look_up(ids: list):\n    """Look up bookings."""\n    out, seen = {}, []\n    for one in ids:\n        out[one] = rpc.get_booking(booking_id=one)\n' \
                  '        seen.append(f"{one}!")\n    return {"by_id": {k: v["refundable"] for k, v in out.items()}, "seen": ",".join(seen)}'

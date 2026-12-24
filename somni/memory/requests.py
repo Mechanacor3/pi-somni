@@ -486,6 +486,10 @@ def _action_try(memory, args):
                           reserved=set(options["reserved"]) | set(memory.action_tool_catalog()),
                           replacing=replacing, catalog=space, report=report)
         memory.check_not_dropped(word)
+        for row in report:
+            if told := memory.told_then(row.get("refs")):
+                row["user_was_told"] = told[:600]
+        memory.check_answers(name, report)
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
         return {"ok": False, "error": str(exc)[:800]}
     return {"ok": True, "would": "revise" if replacing else "define", "name": word["name"],

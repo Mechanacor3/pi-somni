@@ -66,12 +66,14 @@ class Words:
             if replacing is not None and replacing not in words:
                 raise SomniError(f"revise_action targets unknown action word {replacing}")
             tests = operation["tests"] if "tests" in operation else words[replacing]["tests"]
+            report = []
             word, dropped = A.build(source, tests, self._records_by_id, words, allow=actions.get("allow"),
                                     reserved=set(actions.get("reserved", ())), replacing=replacing,
                                     lenient=actions.get("author") == "human",
-                                    catalog=A.namespace(self.action_tool_catalog(), words))
+                                    catalog=A.namespace(self.action_tool_catalog(), words), report=report)
             if actions.get("author") != "human":
                 self.check_not_dropped(word, tonight)
+                self.check_answers(word["name"], report)
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             raise SomniError(str(exc)[:600]) from exc
         words[word["name"]] = word
@@ -256,6 +258,43 @@ class Words:
             if old["steps"] == steps and not word.get("tried"):
                 raise SomniError(f"{word['name']} does exactly what {old['name']} did, which was dropped: {old['reason'][:200]} Find steps "
                                  "that do have the effect, or save what is known about it as a claim")
+
+    def told_then(self, refs):
+        """What the user was told in the turn that made these calls: the agent's last words before the next prompt, or None."""
+        if not refs or refs[-1] not in self._records_by_id:
+            return None
+        last, said = self._records_by_id[refs[-1]], None
+        for record in self.transcript[last["seq"]:]:
+            if record["source"] == "ordinary_observation" or record.get("run_label") != last.get("run_label"):
+                break
+            if record["source"] == "agent_output":
+                said = record["text"].removeprefix("AGENT:").strip()
+        return said
+
+    def check_answers(self, name, report):
+        """Refuse a word that gives other numbers than the user got. ``report``: what it returned for which records, from A.build.
+        Only numbers it returns by name are compared, with those the user was told by the same name; one occurrence in which they
+        all agree is enough, since the agent can have been wrong in another."""
+        differs = None
+        for row in report:
+            told, result = self.told_then(row.get("refs")), row.get("returned")
+            if not told or not isinstance(result, dict):
+                continue
+            same, other = 0, []
+            for key, value in result.items():
+                said = not isinstance(value, bool) and isinstance(value, (int, float)) and re.search(
+                    rf"(?<!\w){re.escape(key)}(?!\w)[^\w\n]{{1,12}}(\d+(?:\.\d+)?)(?![\w.]*\d)", told, re.I)
+                if said and float(said[1]) == float(value):
+                    same += 1
+                elif said:
+                    other.append(f"{key}: {value} instead of {said[1]}")
+            if same and not other:
+                return
+            if other:
+                differs = differs or (row["refs"][0], other)
+        if differs:
+            raise SomniError(f"{name} gives another answer than the user got ({', '.join(differs[1][:4])}, in the turn of {differs[0]}). See what its "
+                             "calls returned there: a line that isn't a match, say. If the user was told wrong, cite an occurrence where they weren't")
 
     def _same_code(self, names):
         """{word: the source digests that do what the word does now}: a new description or parameter name isn't a new word,
