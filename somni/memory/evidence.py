@@ -33,6 +33,9 @@ def _locate_quote(text, quote):
     """The exact span of ``text`` that ``quote`` reproduces once tool formatting is set aside: line numbers from a
     read tool, markdown emphasis, line wraps, curly quotes. A dream quotes a document the way a person would; the
     claim keeps the record's own characters, so every later check (and a forgotten record's stub) matches exactly."""
+    escaped = json.dumps(quote, ensure_ascii=False)[1:-1]  # a value in a JSON result, quoted as it reads
+    if escaped != quote and escaped in text:
+        return escaped
     body, where = _quote_form(text, LINE_GUTTER.finditer(text))
     wanted, _ = _quote_form(quote, LINE_GUTTER.finditer(quote))
     wanted = wanted.strip()

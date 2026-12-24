@@ -744,18 +744,21 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     return word, dropped
 
 
+def steps_of(source):
+    """What a word does, as text: the same for two words that differ only in names, parameter names and docstrings."""
+    fn = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef))
+    places = {arg.arg: f"_{n}" for n, arg in enumerate(fn.args.args)}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Name):
+            node.id = places.get(node.id, node.id)
+        elif isinstance(node, ast.arg):
+            node.arg = places.get(node.arg, node.arg)
+    return "\n".join([ast.dump(fn.args), *(ast.dump(node) for node in fn.body[1:])])
+
+
 def same_steps(one, other):
     """Whether two words do the same, whatever they and their parameters are called and their docstrings say."""
-    def steps(source):
-        fn = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef))
-        places = {arg.arg: f"_{n}" for n, arg in enumerate(fn.args.args)}
-        for node in ast.walk(fn):
-            if isinstance(node, ast.Name):
-                node.id = places.get(node.id, node.id)
-            elif isinstance(node, ast.arg):
-                node.arg = places.get(node.arg, node.arg)
-        return ast.dump(fn.args), [ast.dump(node) for node in fn.body[1:]]
-    return steps(one) == steps(other)
+    return steps_of(one) == steps_of(other)
 
 
 def _replay(runtime, word, case, records, number, *, catalog=None, report=None):

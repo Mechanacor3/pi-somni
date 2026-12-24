@@ -43,6 +43,11 @@ class RepairTest(unittest.TestCase):
         with self.assertRaisesRegex(SomniError, "must occur exactly"):
             self.m.dream({"schema": 1, "operations": [self.add("Hotfixes are included in the freeze.")]})
 
+    def test_a_value_in_a_json_result_may_be_quoted_as_it_reads(self):
+        record = 'TOOL read({"x":0}) -> {"ok":true,"text":"Road\\nPress where it \\"starts\\", drag"}'
+        self.assertEqual(_locate_quote(record, 'Road\nPress where it "starts"'), 'Road\\nPress where it \\"starts\\"')
+        self.assertIsNone(_locate_quote(record, "Road\nPress where it ends"))
+
     def test_a_checked_pass_with_a_rejected_operation_commits_nothing_and_lists_why(self):
         good, bad = self.add(PLAIN), self.add("Hotfixes are included in the freeze.", "Hotfixes are frozen too.")
         with self.assertRaisesRegex(SomniError, r"nothing committed: 1 of 2 .*op 1 \(add\).*must occur exactly"):

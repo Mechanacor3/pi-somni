@@ -388,8 +388,10 @@ def _privacy_news(s, args):
 
 @_handles("action_list", actions=True)
 def _action_list(s, args):
-    return [{key: word[key] for key in ("name", "description", "params", "uses", "source")}
-            for word in s.memory.load().action_words().values()]
+    memory = s.memory.load()
+    doubts = memory.word_doubts()
+    return [{**{key: word[key] for key in ("name", "description", "params", "uses", "source")},
+             **({"doubt": doubts[name]} if name in doubts else {})} for name, word in memory.action_words().items()]
 
 
 @_handles("action_tools", owner=True, daydream=False, actions=True)

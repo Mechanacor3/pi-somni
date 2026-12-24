@@ -298,8 +298,18 @@ type DreamResult = {
 	keen_problem?: string; // Keen Mind couldn't archive the originals, so this night forgot nothing
 	skipped?: string; // sensitive details this pass left out, named for the user ("your health")
 };
-type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string };
+type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string; doubt?: string };
 type CallTiming = { tool: string; ok: boolean; start_ms: number; ms: number };
+
+/** Whether a proposal is a readable pass without operations. */
+function nothingIn(proposal: string) {
+	try {
+		const operations = JSON.parse(proposal)?.operations;
+		return Array.isArray(operations) && !operations.length;
+	} catch {
+		return false;
+	}
+}
 
 /** A model-supplied limit, clamped into 1..max instead of failing the call; `note` says so when it changed. */
 function clampLimit(requested: number | undefined, fallback: number, max: number) {
@@ -317,7 +327,7 @@ type DreamKind = "dream" | "wiki" | "daydream" | "deepsleep" | "journal";
 type JournalDay = { date: string; today: string; records: TranscriptRecord[]; clipped_to: number | null; bytes: number;
 	claims: { id: string; text: string; state: string; status: string }[];
 	entry: { body: string; version: number } | null };
-type DreamRun = { reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string; errorCode?: string;
+type DreamRun = { tried?: boolean; misread?: number; reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string; errorCode?: string;
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
@@ -1220,7 +1230,7 @@ export default function (pi: ExtensionAPI) {
 				pending.delete(name);
 				changed = true;
 				if (state.words.get(name) === word.source) continue;
-				const description = `${word.description} (Learned action word: calls ${word.uses.join(", ")}. ` +
+				const description = `${word.description} (${word.doubt ? `CAUTION: this word ${word.doubt}, so it may not do what it says. ` : ""}Learned action word: calls ${word.uses.join(", ")}. ` +
 					"Returns JSON. If a call fails it stops, and earlier calls stay done. Its return value is what the " +
 					"word reports, so check the effect before relying on it. Its source is in Somni's actions folder.)";
 				pi.registerTool({
@@ -1332,6 +1342,10 @@ export default function (pi: ExtensionAPI) {
 			if (info && !info.runs.length) lines.push("No recorded runs yet.");
 			return lines.join("\n");
 		}).join("\n\n") || "(none yet)";
+		const doubted = words.filter((word) => word.doubt);
+		const decide = doubted.length ? "\n### Decide about these first\n\nNothing shows that these words do what they say. In this pass, repair each one " +
+			"(revise_action, with steps that have the effect), retire it, or give it a description that promises no more than its calls do. If you keep one as it is, " +
+			`say why in your reply.\n${doubted.map((word) => `- ${word.name} ${word.doubt}.`).join("\n")}\n` : "";
 		return `
 
 ## Action words
@@ -1364,7 +1378,7 @@ def test_places_one_block():
 
 Words run in task sessions, so they may call tools marked "(task sessions)" even though this dream cannot.
 
-### Callable tools
+${decide}### Callable tools
 ${tools.join("\n") || "(none)"}
 
 ### Current action words
@@ -1552,6 +1566,13 @@ ${candidateGuide(candidates)}`;
 						action_allow: ACTION_ALLOW ?? null,
 					} : {}),
 				};
+				if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.length && !run.tried && !run.held && nothingIn(params.proposal_json)) {
+					run.held = () => backend.request("dream", pass);
+					run.submissions--;
+					return { content: asText("Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: " +
+						`${DEEPSLEEP_TOOLS.join(", ")}. They work now. Find out with them what the target needs, then submit. If nothing is worth ` +
+						"building, call somni_dream again with the same empty pass."), details: { saved: false } as any };
+				}
 				const reply = await checkClaims(pass, ctx, signal);
 				const out = await backend.request<DreamResult>("dream", { ...pass,
 					// What the check spent belongs to the pass too.
@@ -2375,9 +2396,16 @@ ${candidateGuide(candidates)}`;
 		const run = state.dream;
 		if (!run) return;
 		if (run.kind === "deepsleep" && !run.result && (DEEPSLEEP_TOOLS.includes(event.toolName) ||
-			(state.words.has(event.toolName) && state.wordCalls.size > 0))) return; // a real try, or a word that a draft calls in one
+			(state.words.has(event.toolName) && state.wordCalls.size > 0))) { // a real try, or a word that a draft calls in one
+			run.tried = true;
+			return;
+		}
 		if (!DREAM_TOOLS.has(event.toolName) || (run.result && !run.adding) || run.submitting) {
-			return { block: true, reason: "Offline dreams may only inspect Somni evidence and submit one pass." };
+			const real = run.kind === "deepsleep" && !run.result && DEEPSLEEP_TOOLS.length;
+			return { block: true, reason: real
+				? `${event.toolName} isn't one of the tools a deep sleep may use. These work now, for real: ${DEEPSLEEP_TOOLS.join(", ")}. ` +
+					"So do somni_action_try and the tools that read Somni's evidence. What you need to know about action words is in the prompt already."
+				: "Offline dreams may only inspect Somni evidence and submit one pass." };
 		}
 		if ((event.toolName === "somni_journal") !== (run.kind === "journal") && SUBMIT_TOOLS.has(event.toolName)) {
 			return { block: true, reason: run.kind === "journal" ? "A journal pass submits with somni_journal."
@@ -2418,6 +2446,9 @@ ${candidateGuide(candidates)}`;
 		} catch {
 			// The budget line is advisory; a backend hiccup must not fail the tool result.
 		}
+		// Nothing was judged, so a slip in the JSON doesn't use up an attempt; a dream that keeps making it does end.
+		if (event.toolName === "somni_dream" && event.isError && (event.content ?? []).some((part: any) => part.text?.includes("proposal_json is not valid JSON"))
+			&& (run.misread = (run.misread ?? 0) + 1) <= 2) run.submissions--;
 		const left = Math.max(0, DREAM_MAX_SUBMISSIONS - run.submissions);
 		let line = `[dream budget left: ${images}reads ${Math.max(0, DREAM_MAX_READS - Math.min(run.reads, DREAM_MAX_READS))}/` +
 			`${DREAM_MAX_READS}, submissions ${left}/${DREAM_MAX_SUBMISSIONS}]`;

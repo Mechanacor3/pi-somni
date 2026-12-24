@@ -571,6 +571,27 @@ def test_other_booking_is_kept():
         dream = self.dream({**retire, "name": "cancel_if_refundable", "runs": [verdict]}, {**retire, "name": copy, "runs": failed})
         self.assertEqual([(op["name"], op["runs"]) for op in dream["actions"]], [("cancel_if_refundable", failed), (copy, failed)])
 
+    def test_what_nothing_speaks_for_is_said_beside_the_word(self):
+        self.define()
+        listed = lambda: self.m.load().word_doubts()  # noqa: E731
+        self.assertEqual(listed(), {}, "nobody judged anything yet")
+        self.session("one", "fail", {"cancelled": True})
+        copy = "inspect_then_cancel"
+        (self.m.store / "actions" / f"{copy}.py").write_text(CANCEL.replace("cancel_if_refundable", copy))
+        self.m.sync_action_files()
+        self.assertEqual(listed()["cancel_if_refundable"], f"was used in 1 session judged failed and none that passed (counting {copy}, the same code)")
+        self.assertIn("counting cancel_if_refundable", listed()[copy], "an unused copy is no better")
+        self.session("two", "pass", {"cancelled": True})
+        self.assertEqual(listed(), {}, "a session that passed speaks for both")
+
+    def test_a_word_taken_only_from_failed_sessions_is_doubted_until_one_passes(self):
+        self.m.record_outcome("no", verdict="fail")
+        self.define()
+        doubt = self.m.load().word_doubts().get("cancel_if_refundable", "")
+        self.assertIn("was taken from a session judged failed", doubt)
+        self.session("one", "pass", {"cancelled": True})
+        self.assertEqual(self.m.load().word_doubts(), {})
+
     def test_a_refused_word_change_says_what_would_do(self):
         with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out salience"):
             self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1})

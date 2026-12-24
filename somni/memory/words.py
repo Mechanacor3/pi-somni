@@ -164,6 +164,34 @@ class Words:
         return {name: {verdict: list(by.values()).count(verdict) for verdict in ("pass", "fail", "mixed")}
                 for name, by in seen.items() if by}
 
+    def word_doubts(self):
+        """{word: why its name and description may promise more than it does}, for words no judged session speaks for:
+        those that ran only in sessions judged failed, under this name or as an exact copy, and those not used yet that
+        were taken only from such sessions."""
+        words, verdicts = self.action_words(), self.verdicts()
+        if not words or not verdicts:
+            return {}
+        A = _action_module()
+        does = {name: A.steps_of(word["source"]) for name, word in words.items()}
+        code = {A.source_hash(source): A.steps_of(source) for source in
+                {event["source"] for dream in self.dreams for event in dream.get("actions", ()) if event.get("source")}}
+        judged = {}  # steps: {outcome: verdict}
+        for ref, by in verdicts.items():
+            stamp = self._records_by_id[ref].get("word")
+            if isinstance(stamp, dict) and stamp.get("source") in code:
+                judged.setdefault(code[stamp["source"]], {})[by["ref"]] = by["verdict"]
+        out = {}
+        for name, word in words.items():
+            seen = list(judged.get(does[name], {}).values())
+            taken = [verdicts.get(ref, {}).get("verdict") for ref in word.get("evidence", ())]
+            if seen and set(seen) == {"fail"}:
+                copies = [other for other in words if other != name and does[other] == does[name]]
+                out[name] = (f"was used in {len(seen)} session{'s' * (len(seen) != 1)} judged failed and none that passed"
+                             + (f" (counting {', '.join(copies)}, the same code)" if copies else ""))
+            elif not seen and taken and set(taken) == {"fail"}:
+                out[name] = "was taken from a session judged failed, and no session judged since has used it"
+        return out
+
     def _same_code(self, names):
         """{word: the source digests that do what the word does now}: a new description or parameter name isn't a new word,
         so what is known about the old one still holds."""

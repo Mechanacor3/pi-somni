@@ -336,9 +336,32 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn('The live try returned: {"fee":50,"confirmed":true}\nIt says that it confirmed its effect', tried)
         prompt = json.dumps(self.upstream.requests[0]["messages"])
         self.assertIn("Sessions that used this version and were judged from outside: 0 passed, 2 failed", prompt)
+        self.assertIn("Decide about these first", prompt)
+        self.assertIn("- one_fee was used in 2 sessions judged failed and none that passed.", prompt)
+        self.assertIn("(CAUTION: this word was used in 2 sessions judged failed and none that passed, so it may not do what it says. ",
+                      json.dumps(self.upstream.requests[0]["tools"]))
         told = [e["message"] for e in self.pi.events if e.get("method") == "notify" and "sessions that failed" in e.get("message", "")]
         self.assertEqual(len(told), 1)
         self.assertIn("the action word one_fee was used in 2 sessions that failed and none that passed", told[0])
+
+    def test_a_deep_sleep_is_told_what_it_can_use_and_a_slip_costs_no_attempt(self):
+        self.pi.close()
+        empty = {"proposal_json": json.dumps({"schema": 1, "operations": []})}
+        broken = [("somni_dream", {"proposal_json": '{"schema":1,"operations":['})]
+        self.upstream.script = plan_script({"What is the fee": [[("lookup_fee", {"cabin": "economy", "price": 300})]],
+                                            "Deep sleep.": [[("read", {"path": "notes.md"})], broken, broken, broken,
+                                                            [("somni_dream", empty)], [("somni_dream", empty)]]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1", "SOMNI_DEEPSLEEP_TOOLS": "lookup_fee"})
+        self.pi.prompt("What is the fee to cancel economy fare 300?")
+        self.pi.prompt("/somni-deepsleep")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        said = [text_of(e["result"]["content"]) for e in self.pi.tool_ends()][1:]
+        self.assertIn("read isn't one of the tools a deep sleep may use. These work now, for real: lookup_fee.", said[0])
+        for text, left in zip(said[1:4], (3, 3, 2)):  # the third slip counts
+            self.assertIn(f"submissions {left}/3]", text)
+        self.assertIn("Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: lookup_fee.", said[4])
+        self.assertIn('"operation_count":0', said[5].replace(" ", ""))
+        self.assertEqual(len(SomniMemory(self.work / ".pi" / "somni", "pi").load().dreams), 1)
 
     def test_action_word_is_dreamed_registered_run_through_pi_and_human_edited(self):
         self.pi.close()

@@ -78,7 +78,8 @@ Unlike other dreams, deep sleep may call the tools listed in `deepsleep.tools` (
 and it keeps recording. `somni_action_try` with `"live": true` and `params` runs a draft word against those tools and
 returns the records its calls made; the word's `define_action` test then cites them, so a word can be built from a
 procedure that never succeeded step by step. The pass commits as a live pass, while the session records on. With no
-deep-sleep tools, it builds only from recorded calls, as a dream does.
+deep-sleep tools, it builds only from recorded calls, as a dream does. A deep sleep that wants to end without having used any of
+its tools is reminded once that it has them.
 
 ## How dreams find candidates
 
@@ -143,6 +144,11 @@ A call without an error isn't success. A word can click the wrong button every t
   those grounds. Somni never does that by itself: a session can fail for another reason. New code starts with a clean record; a new
   description doesn't.
 - **What a live try shows.** In deep sleep, a draft that returns no `confirmed` is answered with "nothing here shows that it worked".
+
+The doubt stands where words are chosen. Such a word's tool description begins with a caution, for example: `this word was used in 4
+sessions judged failed and none that passed, so it may not do what it says`. The runs of an exact copy count for both. A new word
+taken only from failed sessions carries a caution too, until a session that used it passes. The next dream gets a list of these
+words and is asked to repair each one, retire it, describe it more modestly, or say why it stays.
 
 You hear about it too. After a night dream Somni names words that were only used in failed sessions, two or more of them, and
 `/somni-doctor` lists them, along with words that mostly report no effect.
