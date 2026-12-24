@@ -1416,12 +1416,12 @@ What deserves a word:
 - What doesn't work goes. Retire a word that keeps failing, and put in the reason what it did instead of what it promised: later dreams see it. What the agent should know while it works (a control that does nothing, a limit, an order that matters) belongs in a claim too, in the same pass.
 
 Writing a word:
-- One \`def name(param: str|int|float|bool|list|dict, ...)\` whose body starts with a one-line docstring (the tool description). Allowed: assignments, if, for over lists or range, comprehensions, arithmetic, indexing, .get/.items/.keys/.values/.lower/.split and similar, and abs min max round int float str len bool sorted sum any all range divmod. date, datetime, timedelta, floor and ceil are predefined for date math (no import: write datetime.fromisoformat(s), floor(x)). No other imports, while, try, lambda, classes or I/O.
+- One \`def name(param: str|int|float|bool|list|dict, ...)\` whose body starts with a one-line docstring (the tool description). Allowed: assignments (also x[key] = value), if, for over lists or range, comprehensions, f-strings, arithmetic, indexing, .get/.items/.keys/.values/.append/.lower/.split/.join and similar, and abs min max round int float str len bool sorted sum any all range divmod. date, datetime, timedelta, floor and ceil are predefined for date math (no import: write datetime.fromisoformat(s), floor(x)). No other imports, while, try, lambda, classes or I/O.
 - Call tools by the signatures listed below: rpc.mcp.SERVER.TOOL(key=value) for MCP tools, rpc.TOOL(key=value) for others (another word is called the same way). A call returns the tool's parsed JSON result. dir(rpc.mcp.SERVER) and help(rpc.mcp.SERVER.TOOL) list tools and their signatures.
 - Generalize with parameters, not constants copied from one episode. Check cheap preconditions (a status or lookup tool) first and branch on them. Return state read back after acting, not a count of your own steps: the agent takes the return value as the outcome. When the word changes something, return a top-level "confirmed": true only when a read-back proves the effect, and false when it does not; the agent's index counts confirmed and unconfirmed runs. "confirmed" is about the word's own effect: a word that only checks something returns its answer under another name, such as "joined". Revise or retire a word whose runs are mostly unconfirmed. Only the final call's images (e.g. a screenshot) reach the agent, so end with the looking call.
 
 Testing (the gate runs both kinds, and together they must exercise every tool the word calls):
-- tests: [{"params":{...},"refs":["t000012","t000013"],"result":<optional>}]. Given params, the word must make exactly the recorded calls in refs (same tools and arguments, in order; successful, untruncated tool_results), then return.
+- tests: [{"params":{...},"refs":["t000012","t000013"],"result":<optional>}]. Given params, the word must make exactly the recorded calls in refs (same tools and arguments, in order; successful, untruncated tool_results), then return. One occurrence that the word reproduces is enough. Leave out the ones that went another way.
 - Self-tests in the source, after the word, for assertions on results:
 \`\`\`python
 from rpc import replay
@@ -1435,7 +1435,7 @@ def test_places_one_block():
         assert result["placed"] == 1
 \`\`\`
   Inside replay(...), the word's calls must match those records, in order, and get their recorded results.
-- somni_action_try {"source":..., "tests"?:[...]} dry-runs the gate and returns what each test's call returned, or the first error; {"inspect":"rpc.mcp.SERVER"} lists tools with signatures. Nothing is saved.
+- somni_action_try {"source":..., "tests"?:[...]} dry-runs the gate and returns what each test's call returned, or the first error; {"inspect":"rpc.mcp.SERVER"} lists tools with signatures. Nothing is saved. When a draft is refused, change what the message names and try it again; don't give the word up for it.
 
 Words run in task sessions, so they may call tools marked "(task sessions)" even though this dream cannot.
 

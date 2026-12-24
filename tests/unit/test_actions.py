@@ -243,6 +243,14 @@ class ActionWordTest(unittest.TestCase):
                  for refs in top["refs"]]
         self.assertEqual(self.define(word, tests)["actions"][0]["name"], "cancel")
 
+    def test_a_word_may_fill_a_local_dict_or_list(self):
+        source = 'def look_up(ids: list):\n    """Look up bookings."""\n    out, seen = {}, []\n    for one in ids:\n        out[one] = rpc.get_booking(booking_id=one)\n' \
+                 '        seen.append(f"{one}!")\n    return {"by_id": {k: v["refundable"] for k, v in out.items()}, "seen": ",".join(seen)}'
+        self.define(source, [{"params": {"ids": ["BK-1", "BK-2"]}, "refs": ["t000001", "t000003"], "result": {"by_id": {"BK-1": True, "BK-2": False}, "seen": "BK-1!,BK-2!"}}])
+        for bad in ("rpc['x'] = 1", "date['x'] = 1", "out.x = 1", "len['x'] = 1"):
+            with self.assertRaises(SomniError):
+                self.define(source.replace("look_up", "bad_one").replace("out, seen = {}, []", "out, seen = {}, []\n    " + bad), [])
+
     def test_everything_a_request_took_is_shown_whole_with_what_was_asked(self):
         """A chore that looks in many places is one sequence, not pairs and sixes of its calls."""
         m = self.m

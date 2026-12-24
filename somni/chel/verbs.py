@@ -47,13 +47,13 @@ NAMES = ("date", "datetime", "timedelta", "floor", "ceil")
 ATTRIBUTES = frozenset((
     "days", "seconds", "year", "month", "day", "hour", "minute", "second", "weekday", "isoweekday",
     "fromisoformat", "date", "total_seconds", "lower", "upper", "strip", "split", "startswith", "endswith",
-    "replace", "isdigit", "get", "keys", "values", "items", "count", "index", "find",
+    "replace", "isdigit", "get", "keys", "values", "items", "count", "index", "find", "append", "join",
 ))
 NODES = (
     ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Return, ast.If, ast.Assign, ast.AugAssign, ast.For,
     ast.Break, ast.Continue, ast.Pass, ast.Expr, ast.BinOp, ast.UnaryOp, ast.BoolOp, ast.Compare, ast.IfExp,
     ast.Call, ast.Name, ast.Constant, ast.Attribute, ast.Subscript, ast.Slice, ast.Tuple, ast.List, ast.Dict,
-    ast.Load, ast.Store, ast.keyword, ast.ListComp, ast.GeneratorExp, ast.comprehension,
+    ast.Load, ast.Store, ast.keyword, ast.ListComp, ast.DictComp, ast.GeneratorExp, ast.comprehension, ast.JoinedStr, ast.FormattedValue,
     ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.USub, ast.UAdd, ast.Not, ast.And, ast.Or,
     ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE, ast.In, ast.NotIn, ast.Is, ast.IsNot,
 )
@@ -84,8 +84,7 @@ def check_source(name, params, source):
             or [x.arg for x in a.args] != params):
         raise VerbError(f"signature must be exactly def {name}({', '.join(params)}) with no defaults or annotations")
     allowed_names = set(BUILTINS) | set(NAMES) | set(params) | {"True", "False", "None"}
-    local = {t.id for node in ast.walk(fn) for t in ([node.target] if isinstance(node, (ast.AugAssign, ast.For, ast.comprehension)) else getattr(node, "targets", []))
-             if isinstance(t, ast.Name)}
+    local = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}  # also a, b = ... and for k, v in ...
     allowed_names |= local
     for node in ast.walk(tree):
         if not isinstance(node, NODES):
@@ -100,9 +99,12 @@ def check_source(name, params, source):
         if isinstance(node, (ast.Assign, ast.For, ast.comprehension)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for t in targets:
+                # x[key] = value on a local list or dict is fine: a call starts with fresh copies, so nothing outlives it.
+                if isinstance(node, ast.Assign) and isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and t.value.id in local:
+                    continue
                 for n in ast.walk(t):
                     if isinstance(n, (ast.Attribute, ast.Subscript)):
-                        raise VerbError("only plain local names can be assigned")
+                        raise VerbError("only a local name, or an item of a local list or dict (x[key] = value), can be assigned")
 
 
 _RUNNER = r"""

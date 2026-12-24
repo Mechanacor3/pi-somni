@@ -54,7 +54,7 @@ One file is one skill: the word, then its self-tests.
 - `dir(rpc.mcp.SERVER)` lists a server's tools, `dir(rpc)` lists the namespaces and tools, and `help(rpc.mcp.SERVER.TOOL)` returns a signature such as `rpc.mcp.body.key(code: str, hold_ms?: int): ...`. They read the tools Somni recorded from task sessions.
 - **Self-tests.** After `from rpc import replay` at the top, up to eight `def test_*():` functions call the word inside `with replay("t000012", "t000013"):` and `assert` on its results. Inside the block, the word's tool calls must match those transcript records exactly and in order, and they receive the recorded results. Self-tests run whenever the word is defined or edited. They never call live tools.
 - The `# somni: uses words ...; used by ...` line shows which words call which.
-- Allowed: assignments, `if`, `for` over lists or `range`, comprehensions, arithmetic, indexing, and string and dict methods such as `.get`, `.items`, `.lower`, and `.split`. The allowed builtins are `abs min max round int float str len bool sorted sum any all range divmod`. `date`, `datetime`, `timedelta`, `floor`, and `ceil` are also available.
+- Allowed: assignments (also `x[key] = value` on a local list or dict), `if`, `for` over lists or `range`, comprehensions, f-strings, arithmetic, indexing, and list, string and dict methods such as `.append`, `.get`, `.items`, `.lower`, `.split`, and `.join`. The allowed builtins are `abs min max round int float str len bool sorted sum any all range divmod`. `date`, `datetime`, `timedelta`, `floor`, and `ceil` are also available.
 - Rejected: imports other than `from rpc import replay`, `while`, `try`, `lambda`, classes, names starting with `_`, and any I/O except `rpc`.
 
 ## Editing a word (humans)
