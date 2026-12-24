@@ -311,6 +311,31 @@ function keepsNothing(proposal: string) {
 	}
 }
 
+/** The proposal with each word operation that names a draft ({"op":"define_action","draft":NAME}) given that draft's source and tests. */
+function withDrafts(proposal: string, drafts: DreamRun["drafts"]) {
+	let parsed: any;
+	try {
+		parsed = JSON.parse(proposal);
+	} catch {
+		return proposal; // the backend says what is wrong with it
+	}
+	if (!Array.isArray(parsed?.operations) || !parsed.operations.some((op: any) => typeof op?.draft === "string")) return proposal;
+	parsed.operations = parsed.operations.map((op: any) => {
+		if (typeof op?.draft !== "string") return op;
+		const draft = drafts?.get(op.draft);
+		if (!draft || draft.refused) throw new Error(`Nothing was committed: no draft ${op.draft} has passed somni_action_try in this dream` +
+			(draft ? ` (${clip(draft.refused!, 300)}). Fix it and try it again first.` : ". Try it first, or give source and tests."));
+		const { draft: _, ...rest } = op;
+		return { ...rest, source: draft.source, ...(draft.tests === undefined ? {} : { tests: draft.tests }) };
+	});
+	return JSON.stringify(parsed);
+}
+
+/** Drafts this dream tried and that its proposal leaves out. */
+function leftOut(proposal: string, drafts: DreamRun["drafts"]) {
+	return [...(drafts ?? [])].filter(([name]) => !new RegExp(`\\bdef ${name}\\(|"name"\\s*:\\s*"${name}"`).test(proposal));
+}
+
 /** A model-supplied limit, clamped into 1..max instead of failing the call; `note` says so when it changed. */
 function clampLimit(requested: number | undefined, fallback: number, max: number) {
 	const value = Math.min(max, Math.max(1, Math.floor(requested ?? fallback)));
@@ -337,6 +362,7 @@ type DreamRun = { tried?: boolean; misread?: number; from?: number; reads: numbe
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
 	notes?: string[]; // what went less well than the result shows, for the user
+	drafts?: Map<string, { source: string; tests?: unknown; refused?: string }>; // words it tried, the latest version of each
 	asked?: boolean; // it ended its turn without a pass and was asked for one
 	stopped?: boolean; // the user stopped it
 	held?: () => Promise<any>; // saves the last thing it submitted, if it stops after being asked to add to it
@@ -1406,7 +1432,7 @@ export default function (pi: ExtensionAPI) {
 
 An action word is one Python function that makes a sequence of tool calls, and that the agent can then call as a single tool. Write one as a developer would: read the words and their recent runs below, try your source with somni_action_try, then submit it.
 
-Submit {"op":"define_action","source":"<python>","tests":[...]}. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. A run counts as failing when a call failed, when it returned "confirmed": false, or when its session was judged failed; the last is a reason to look, not proof, since something else may have gone wrong there. A word with the same steps as another is refused: repair the one you have. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
+Submit {"op":"define_action","source":"<python>","tests":[...]}, or, for a draft that passed somni_action_try, just {"op":"define_action","draft":"<its name>"}: that saves typing the source again inside JSON. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. A run counts as failing when a call failed, when it returned "confirmed": false, or when its session was judged failed; the last is a reason to look, not proof, since something else may have gone wrong there. A word with the same steps as another is refused: repair the one you have. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
 
 What deserves a word:
 - A word is a verb with a result. It changes one thing the user wants changed ("cancel this booking") and reads back whether that worked; or it brings back what a request needs ("the open invoices of this week", "is it refundable?"), and then what it returns is the result and there is nothing to confirm. A name like open_then_click only says which steps it makes: don't write that one.
@@ -1600,6 +1626,7 @@ ${candidateGuide(candidates)}`;
 			if ((run.result && !run.adding) || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
+				params = { ...params, proposal_json: withDrafts(params.proposal_json, run.drafts) };
 				if (run.kind === "daydream") {
 					const allowed = await allowedAfterAll(run, skipsOf(params.proposal_json), ctx, signal);
 					if (allowed) run.held = () => backend.request("dream", { proposal_json: params.proposal_json, strict: true,
@@ -1640,6 +1667,16 @@ ${candidateGuide(candidates)}`;
 						: "Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: " +
 						`${DEEPSLEEP_TOOLS.join(", ")}. They work now. Find out with them what the target needs, then submit. If nothing is worth ` +
 						"building, call somni_dream again with this same pass."), details: { saved: false } as any };
+				}
+				const left = run.held || run.redreamed || run.adding || run.submissions >= DREAM_MAX_SUBMISSIONS ? [] : leftOut(params.proposal_json, run.drafts);
+				if (left.length) {
+					const { check: _, ...final } = pass as Record<string, unknown>; // if it stops here, what is valid is saved
+					run.held = () => backend.request("dream", { ...final, last_try: true });
+					run.submissions--;
+					return { content: asText("Nothing is saved yet. This pass leaves out " + left.map(([name, draft]) => draft.refused ? `${name}, which was refused: ${clip(draft.refused, 500)}`
+						: `${name}, which passed its dry run`).join("; ") + ".\nIf the word is worth having, " + (left.some(([, draft]) => draft.refused) ? "fix what the message names, try it again, and " : "") +
+						`add {"op":"define_action","draft":"${left[0][0]}"} to this pass (revise_action for a word you already have). If it isn't, or it can't be fixed, call somni_dream again with this same pass.`),
+						details: { saved: false } as any };
 				}
 				const reply = await checkClaims(pass, ctx, signal);
 				const out = await backend.request<DreamResult>("dream", { ...pass,
@@ -1767,6 +1804,12 @@ ${candidateGuide(candidates)}`;
 				tools: pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)),
 				action_allow: ACTION_ALLOW ?? null,
 			});
+			const drafted = params.source && /def\s+([a-z][a-z0-9_]{0,39})\s*\(/.exec(params.source)?.[1];
+			if (drafted) {
+				(state.dream.drafts ??= new Map()).set(out.name ?? drafted, { source: params.source!, ...(params.tests === undefined ? {} : { tests: params.tests }),
+					...(out.ok ? {} : { refused: String(out.error) }) });
+				if (out.ok) out.save_it_with = { op: out.would === "revise" ? "revise_action" : "define_action", draft: out.name };
+			}
 			return { content: asText(out.inspect ?? out), details: out };
 		},
 	});

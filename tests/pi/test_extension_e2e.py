@@ -401,6 +401,39 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn('"operation_count":0', said[5].replace(" ", ""))
         self.assertEqual(len(SomniMemory(self.work / ".pi" / "somni", "pi").load().dreams), 1)
 
+    def test_a_tried_word_is_saved_by_name_and_one_left_out_is_asked_about(self):
+        self.pi.close()
+        fee = 'def quote_fee(price: float):\n    """Quote \\"the\\" fee."""\n    return rpc.lookup_fee(cabin="economy", price=price)["fee"]'
+        ask = lambda body: text_of(body["messages"][-1].get("content"))  # noqa: E731
+        submit = lambda *ops: [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": list(ops)})})]  # noqa: E731
+
+        def first(body):  # a draft that can't pass
+            return [("somni_action_try", {"source": fee, "tests": [{"params": {"price": 999}, "refs": [self.ref]}]})]
+
+        def second(body):
+            self.assertIn("one occurrence that the word reproduces is enough", ask(body))
+            return submit()
+
+        def third(body):
+            self.assertIn("Nothing is saved yet. This pass leaves out quote_fee, which was refused: test 1", ask(body))
+            return submit({"op": "define_action", "draft": "quote_fee"})
+
+        def fourth(body):
+            self.assertIn("no draft quote_fee has passed", ask(body))
+            return [("somni_action_try", {"source": fee, "tests": [{"params": {"price": 300}, "refs": [self.ref]}]})]
+
+        def fifth(body):
+            self.assertIn('"draft": "quote_fee"', ask(body))
+            return submit({"op": "define_action", "draft": "quote_fee"})
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        memory.set_phase("open")
+        self.ref = memory.record("tool_result", 'TOOL lookup_fee({"cabin":"economy","price":300}) -> {"fee":50}', tool_ok=True)
+        self.upstream.script = plan_script({"Dream pass.": [first, second, third, fourth, fifth]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1"})
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        self.assertEqual(SomniMemory(self.work / ".pi" / "somni", "pi").load().action_words()["quote_fee"]["source"], A.normalize(fee))
+
     def test_a_dream_that_only_talks_is_asked_once_for_its_pass(self):
         self.pi.close()
 

@@ -76,6 +76,8 @@ Only during `/somni-dream`, when `SOMNI_ACTIONS=1`. The dream prompt lists the c
 3. Try it. `somni_action_try {"source": ..., "tests": [...]}` runs the gate without saving and returns what each test's call returned, or the first error. Compare what it returned with what the user was told that time: a word that gives another answer is wrong, however well it runs. A tool often returns text, and `len(text)` counts its characters, not its lines or matches. `somni_action_try {"inspect": "rpc.mcp.body"}` lists tools with signatures.
 4. Add tests. Each test gives `params` and `refs`: the transcript IDs of the successful tool calls the word must reproduce, in order, with exactly the recorded arguments. After the last ref, the word must return. An optional `result` checks what it returns. Together the tests must exercise every tool the word calls. A branch that stops early needs its own test with fewer refs.
 
+A draft that passed can be saved without typing it again: `{"op": "define_action", "draft": "cancel_if_refundable"}` (or `revise_action`). Otherwise give the source and tests:
+
 ```json
 {"op": "define_action",
  "source": "def cancel_if_refundable(booking_id: str):\n    \"\"\"Cancel a booking only when it is refundable.\"\"\"\n    ...",
