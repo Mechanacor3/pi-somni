@@ -2,6 +2,9 @@
 
 Somni grows by itself, so it needs to know what not to keep. There are two kinds of thing it leaves out.
 
+`/somni-privacy` shows how it is set and changes it: allow something, put something off limits, go through what was left
+out, or [keep everything](#keep-everything).
+
 ## Secrets: masked
 
 API keys, passwords, tokens and private keys are replaced with a note such as `[API key removed]` before anything is
@@ -56,11 +59,41 @@ privacy:
   never: anything about my divorce
 ```
 
-- **`keep`** lists sensitive things that are fine to remember. Only your own file counts. A project's `.pi/somni.conf`
-  can't set it, because that file can come with a cloned repository.
+- **`keep`** lists sensitive things that are fine to remember, wherever Somni writes: dreams, daydreams, the journal, the wiki
+  and notes. Only your own files count. A project's `.pi/somni.conf` can't set it, because that file can come with a cloned
+  repository.
 - **`never`** lists what is off limits. A project's file can add to your list. A dream that meets
   an existing memory of such a thing retracts it: Somni stops using it, but its text stays in the claim log until you
   [erase it](#erasing-something-for-good).
+
+### Everywhere, or in one project
+
+What you allow in `~/.config/somni/somni.conf` holds in every project. `/somni-privacy` and `/somni-doctor privacy` ask which you
+mean each time. "In this project only" goes into a file of your own for that folder, in `~/.config/somni/projects/`, outside the
+project, so a clone can't bring one along. It adds to what you allow everywhere. In a terminal, start in the project's folder:
+
+```sh
+somni config add privacy.keep "my health"           # every project
+somni config add --here privacy.keep "my health"    # this project only
+```
+
+That file takes [any setting](settings.md), and wins over the project's own.
+
+### Keep everything
+
+If you'd rather have no filter at all, choose "Yolo: don't filter, keep everything" in `/somni-privacy`, for this project or for
+all of them. `/somni-privacy yolo` goes straight there, and `/somni-privacy on` goes back. It is the setting `privacy.filter: off`,
+or `somni config filter off [--here]` in a terminal.
+
+Health, money, ID numbers, other people's private lives, passwords and keys are then remembered like anything else, in memory and
+the journal, and Somni stops asking whether you are sure. What you decided yourself still holds: anything under
+`privacy.never`, and `privacy.secrets` if you set it. `/somni-share` still refuses secrets.
+
+- What was left out in the last weeks is looked at again right away. Passwords masked before the switch are gone for good. A
+  journal day that is already written changes only if you run `/somni-journal` for it again.
+- It is all plain text on your machine, and your model provider sees it whenever it is relevant. Other people didn't choose this:
+  think of them before you use it everywhere.
+- Turning the filter on again removes nothing. [Erase](#erasing-something-for-good) what you regret.
 
 ### Insisting
 
@@ -86,10 +119,9 @@ guarantee.
 
 `/somni-doctor privacy` goes through up to three things dreams recently left out. For each it shows what you said and
 why it was left out, and asks what to do: leave it out, keep this one, keep things like it from now on, or never keep
-things like it. You word the rule yourself, and it is added to your settings only after you confirm. What you allowed is
+things like it. You word the rule yourself and say where it holds, and it is added to your settings only after you confirm. What you allowed is
 then dreamed again right away. It asks about each message once, and only you can start it.
 
-Outside Pi, `somni config add privacy.keep "allergies"` adds to the same setting.
 
 ## Erasing something for good
 
@@ -135,7 +167,7 @@ settings let in; the others stay left out.
 
 Every night works the same way. The dream itself always follows the strict rules and marks what it leaves out. If you have set
 `keep`, one more model call compares those messages with it, and the dream adds what you allowed before it ends. Daydreams and the
-journal have no such call, so they leave out what you allowed too; the night adds it to memory.
+journal do the same before they save. That call is made only when something was left out.
 
 After those days, the next night dream erases what is left of such a message: its text however short, its pictures, and
 its search vectors. An ordinary old message keeps its opening words; these don't. Quotes that a memory you kept relies

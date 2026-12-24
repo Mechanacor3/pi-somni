@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import json
 import os
 import pathlib
@@ -50,7 +51,7 @@ class Setting:
     invalid: object = None  # what an unusable value means, when falling back to the default would be unsafe
     invalid_text: str = ""
     own: bool = False  # only the user's own file or environment may set it: a project's file comes with a clone
-    own_except: str = ""  # ...except this value, which only makes things more private
+    own_except: object = ""  # ...except this value, which only makes things more private
     adds: bool = False  # the project's file adds to the user's instead of replacing it
 
 
@@ -74,9 +75,9 @@ SETTINGS = (
             "client's. Your username, the machine's name and your git name and email are refused anyway",
             default_text="none"),
     Setting("privacy.keep", "SOMNI_PRIVACY_KEEP", "text", "",
-            "Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. See "
-            "[Privacy](privacy.md)",
-            default_text="nothing sensitive", own=True),
+            "Sensitive things Somni may remember, in your own words, such as `allergies and what I eat`. Your file for one "
+            "project adds to your list for all of them. See [Privacy](privacy.md)",
+            default_text="nothing sensitive", own=True, adds=True),
     Setting("privacy.never", "SOMNI_PRIVACY_NEVER", "text", "",
             "Things Somni must not remember even if asked, in your own words. A project's file can add to this list",
             default_text="secrets only", adds=True),
@@ -84,6 +85,10 @@ SETTINGS = (
             "Passwords, keys and tokens in what Somni writes. `mask` removes them; `hint` leaves the start and end of an API "
             "key, enough to tell which one it was; `keep` writes them in full, for an agent that has to use or report them. "
             "See [Privacy](privacy.md#turning-it-down)", choices=("mask", "hint", "keep"), own=True, own_except="mask"),
+    Setting("privacy.filter", "SOMNI_PRIVACY_FILTER", "bool", True,
+            "`off` keeps everything: sensitive details and secrets are remembered like anything else, in memory and the journal. What "
+            "you put under `privacy.never`, or set for `privacy.secrets`, still holds. `/somni-privacy` switches it. See "
+            "[Privacy](privacy.md#keep-everything)", own=True, own_except=True),
     Setting("index.bytes", "SOMNI_INJECT_BYTES", "int", 4096, "Size of the memory index injected before each prompt",
             256, 8192),
     Setting("recording.tool_result_bytes", "SOMNI_TOOL_RESULT_BYTES", "int", 4096,
@@ -546,8 +551,21 @@ def config_files(cwd, env):
         if chosen.strip().lower() in ("", "none"):
             return []
         return [("SOMNI_CONFIG", pathlib.Path(os.path.expanduser(chosen)))]
-    base = env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")
-    return [("user", pathlib.Path(base) / "somni" / "somni.conf"), ("project", pathlib.Path(cwd) / PROJECT_FILE)]
+    base = pathlib.Path(env.get("XDG_CONFIG_HOME") or os.path.join(env.get("HOME") or os.path.expanduser("~"), ".config")) / "somni"
+    # What the user chose for this project only. It can't live in the project: that file comes with a clone, so it can't be
+    # trusted to loosen anything.
+    here = os.path.realpath(cwd)
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", here).strip("-.")[-60:]
+    mine = base / "projects" / f"{name}-{hashlib.sha256(here.encode('utf-8', 'surrogateescape')).hexdigest()[:8]}.conf"
+    return [("user", base / "somni.conf"), ("project", pathlib.Path(cwd) / PROJECT_FILE), ("here", mine)]
+
+
+def _only_tightens(setting, value):
+    """Is this the one value of an own setting that a project's file may choose, because it only makes things more private?"""
+    try:
+        return bool(setting.own_except) and check_value(setting, value)[0] == setting.own_except
+    except ConfigError:
+        return False
 
 
 def resolve(cwd=None, env=None):
@@ -593,7 +611,7 @@ def resolve(cwd=None, env=None):
                 errors.append({"file": str(path), "line": line, "message": message})
                 continue
             setting = BY_KEY[key]
-            if setting.own and label == "project" and not (setting.own_except and value == setting.own_except):
+            if setting.own and label == "project" and not _only_tightens(setting, value):
                 errors.append({"file": str(path), "line": line, "message": f"{key} is yours to set, not a project's: put it "
                                f"in {config_files(cwd, env)[0][1]}"})
                 continue
@@ -644,7 +662,7 @@ def _from_env(setting, text, cwd, warnings):
     """An environment value, read the way the extension reads it."""
     kind = setting.kind
     if kind == "bool":
-        return text != "0" if setting.env == "SOMNI_RECORD" else text == "1"
+        return text.strip() != "0" if setting.env in ("SOMNI_RECORD", "SOMNI_PRIVACY_FILTER") else text == "1"
     if kind == "list":
         return [part.strip() for part in text.split(",") if part.strip()]
     if kind in ("int", "number"):
@@ -731,25 +749,40 @@ def table():
     return "\n".join(rows) + "\n"
 
 
-def add_text(key, text, cwd=None, env=None):
-    """Add to one of the user's own free-text settings (privacy.keep, privacy.never) in their file, leaving every other
-    line as it is. Returns {"file", "value"}: the setting as that file now has it. A file this can't edit safely is left
-    alone, with the line to add by hand in the error."""
-    env = dict(os.environ if env is None else env)
-    setting = BY_KEY[key]
+def add_text(key, text, cwd=None, env=None, here=False):
+    """Add to one of the user's own free-text settings (privacy.keep, privacy.never) in their file, for every project or,
+    with ``here``, for this one only."""
     text = " ".join(text.split()).strip(" ;")
     if not text:
         raise ConfigError("nothing to add")
-    if setting.env in env:
+    return _write_own(key, lambda current: f"{current}; {text}" if current else text, cwd, env, here)
+
+
+def set_filter(on, cwd=None, env=None, here=False):
+    """Turn the privacy filter on or off in the user's own file, for every project or, with ``here``, for this one only."""
+    return _write_own("privacy.filter", lambda _: bool(on), cwd, env, here)
+
+
+def _write_own(key, change, cwd, env, here):
+    """Change one setting in the user's own file, leaving every other line as it is. ``change`` gets the text it has now.
+    Returns {"file", "value"}: the setting as that file now has it. A file this can't edit safely is left alone, with the
+    line to add by hand in the error."""
+    env = dict(os.environ if env is None else env)
+    if BY_KEY[key].env in env:
+        setting = BY_KEY[key]
         raise ConfigError(f"{setting.env} is set in the environment, which wins over the file: change it there")
-    files = config_files(cwd or os.getcwd(), env)
+    files = dict(config_files(cwd or os.getcwd(), env))
     if not files:
         raise ConfigError("SOMNI_CONFIG=none reads no config file, so there is none to change")
-    path = pathlib.Path(os.path.realpath(files[0][1]))  # a dotfile may be a link: change what it points to
-    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if here and "here" not in files:
+        raise ConfigError("SOMNI_CONFIG names one file for every project, so nothing can be set for this one only")
+    path = files["here"] if here else next(iter(files.values()))
+    path = pathlib.Path(os.path.realpath(path))  # a dotfile may be a link: change what it points to
+    old = path.read_text(encoding="utf-8") if path.exists() else \
+        f"# Your own Somni settings for {os.path.realpath(cwd or os.getcwd())} only\n" if here else ""
     before = flatten(parse(old))
     current = str(before.get(key) or "").strip()
-    value = f"{current}; {text}" if current else text
+    value = change(current)
     quoted = json.dumps(value, ensure_ascii=False)
     section, name = key.split(".")
     lines = old.splitlines()
@@ -799,19 +832,27 @@ def main(argv=None):
     res.add_argument("--json", action="store_true")
     sub.add_parser("template", help="print a commented config file listing every setting")
     sub.add_parser("table", help="print the settings table (docs/settings.md)")
+    here = {"action": "store_true", "help": "for this project only, instead of all of them"}
+    switch = sub.add_parser("filter", help="turn the privacy filter on or off in your own config file")
+    switch.add_argument("state", choices=["on", "off"])
+    switch.add_argument("--cwd", default=os.getcwd())
+    switch.add_argument("--here", **here)
     add = sub.add_parser("add", help="add to privacy.keep or privacy.never in your own config file")
+    add.add_argument("--here", **here)
     add.add_argument("key", choices=["privacy.keep", "privacy.never"])
     add.add_argument("text", help="in your own words")
     add.add_argument("--cwd", default=os.getcwd())
     args = ap.parse_args(argv)
-    if args.command == "add":
+    if args.command in ("add", "filter"):
         try:
-            added = add_text(args.key, args.text, args.cwd)
+            key = args.key if args.command == "add" else "privacy.filter"
+            changed = add_text(key, args.text, args.cwd, here=args.here) if args.command == "add" else \
+                set_filter(args.state == "on", args.cwd, here=args.here)
         except (ConfigError, OSError) as exc:
             print(f"somni: {exc}", file=sys.stderr)
             return 1
-        merged = resolve(args.cwd)["settings"][args.key]["value"]  # with what a project's file adds
-        print(json.dumps({**added, "merged": merged}, ensure_ascii=False))
+        now = resolve(args.cwd)["settings"][key]  # with what the other files say
+        print(json.dumps({**changed, "merged": now["value"], "source": now["source"]}, ensure_ascii=False))
     elif args.command == "template":
         sys.stdout.write(template())
     elif args.command == "table":

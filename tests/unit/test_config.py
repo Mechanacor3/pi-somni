@@ -137,6 +137,39 @@ class Resolution(unittest.TestCase):
         with self.assertRaisesRegex(C.ConfigError, "none"):
             add("diet", SOMNI_CONFIG="none")
 
+    def test_your_choice_for_one_project_is_kept_outside_it(self):
+        home = {"HOME": str(self.home)}
+        other = self.root / "other"
+        other.mkdir()
+        self.write(user="privacy.keep: tea\n", project="privacy.filter: on\nindex.bytes: 2048\n")
+        added = C.add_text("privacy.keep", "my knee", self.proj, home, here=True)
+        path = pathlib.Path(added["file"])
+        self.assertTrue(path.is_relative_to(self.home / ".config" / "somni" / "projects"), path)
+        self.assertEqual(path.read_text(), f"# Your own Somni settings for {self.proj.resolve()} only\nprivacy.keep: \"my knee\"\n")
+        self.assertEqual(self.resolve()["env"]["SOMNI_PRIVACY_KEEP"], "tea; my knee", "it adds to what you allow everywhere")
+        self.assertEqual(C.resolve(other, home)["env"], {"SOMNI_PRIVACY_KEEP": "tea"})
+        C.set_filter(False, self.proj, home, here=True)
+        self.assertEqual(self.resolve()["env"]["SOMNI_PRIVACY_FILTER"], "0", "your own word beats the project's")
+        self.assertNotIn("SOMNI_PRIVACY_FILTER", C.resolve(other, home)["env"])
+        self.assertEqual(self.resolve()["errors"], [])
+        link = self.root / "link"
+        link.symlink_to(self.proj)
+        self.assertEqual(C.resolve(link, home)["env"]["SOMNI_PRIVACY_FILTER"], "0", "the same folder by another name")
+        with self.assertRaisesRegex(C.ConfigError, "one file for every project"):
+            C.set_filter(False, self.proj, {**home, "SOMNI_CONFIG": str(self.root / "x.conf")}, here=True)
+
+    def test_only_your_own_file_turns_the_filter_off(self):
+        self.write(user="", project="privacy.filter: off\n")
+        got = self.resolve()
+        self.assertEqual((got["env"], len(got["errors"])), ({}, 1))
+        self.write(project="privacy.filter: on\n")
+        path = pathlib.Path(C.set_filter(False, self.proj, {"HOME": str(self.home)})["file"])
+        self.assertEqual(path.read_text(), "privacy.filter: false\n")
+        self.assertEqual((self.resolve()["env"], self.resolve()["errors"]), ({"SOMNI_PRIVACY_FILTER": "1"}, []), "a project may ask for more privacy")
+        for text, on in (("0", False), ("1", True), ("off", True), ("", True)):
+            with self.subTest(text=text):
+                self.assertEqual(self.resolve(SOMNI_PRIVACY_FILTER=text)["settings"]["privacy.filter"]["value"], on)
+
     def test_a_projects_never_adds_to_yours_and_its_keep_is_ignored(self):
         self.write(user="privacy:\n  keep: tea\n  never: my divorce\n", project="privacy:\n  keep: everything\n  never: client names\n")
         got = self.resolve()

@@ -7,7 +7,7 @@ from .evidence import _loads_closed
 from .exact import _keen_problem, _keen_sync
 from .personal import _claim_question, _dream_layered, _is_personal, _refiles
 from .recent import _redreamed
-from .siblings import _claimcheck_module
+from .siblings import _claimcheck_module, _privacy_module
 
 
 def _dream_actions(args):
@@ -30,6 +30,8 @@ def _dream_request(s, args, check_only=False):
     parsed = _proposal(args)
     if args.get("redreamed") and args.get("check") is True and isinstance(args.get("allowed"), dict):
         _require_allowed(parsed, args["allowed"])
+    if args.get("check") is True:
+        _refuse_needless_skips(parsed)
     options = {"partial": True, "allow_empty": True, "check": args.get("check") is True, "viewed_images": s.viewed,
                "lenient_images": args.get("lenient_images") is True, "actions": actions, "snapshot": _snapshot(s, args)}
     personal = s.personal if night else None  # a daydream leaves personal memory to the night
@@ -85,6 +87,16 @@ def _require_allowed(parsed, allowed):
         raise NothingCommitted(f"nothing committed: no operation adds what the user allowed in {', '.join(left)}. Their own setting "
                                "comes before every rule about private details. Add each, citing its record. If a claim already "
                                "holds it, submit the same again")
+
+
+def _refuse_needless_skips(parsed):
+    """With the filter off, a dreamer that still leaves things out for privacy is told, while it can fix that."""
+    P = _privacy_module()
+    left = sorted({str(op.get("ref")) for op in _operations(parsed) if isinstance(op, dict) and op.get("op") == "skip"
+                   and op.get("kind") != "never"}) if not P.filtering() else []
+    if left:
+        raise NothingCommitted(f"nothing committed: the user turned the privacy filter off, so nothing in {', '.join(left)} is too "
+                               "private to keep. Add those details like any other fact and leave the skips out")
 
 
 def _snapshot(s, args):

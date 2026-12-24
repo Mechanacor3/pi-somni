@@ -162,7 +162,7 @@ class PiSession:
                 "--user", f"{os.getuid()}:{os.getgid()}", "--read-only", "--tmpfs", "/tmp:rw,exec,size=64m",
                 "-e", "HOME=/tmp", "-v", f"{REPO}:/plugin:ro", "-v", f"{root}:/work", "-w", str(pathlib.Path("/work") / workspace.relative_to(root))]
         for key, value in env.items():
-            if key in ("SOMNI_CONFIG", "SOMNI_PERSONAL") and pathlib.Path(value).is_relative_to(root):
+            if key in ("SOMNI_CONFIG", "SOMNI_PERSONAL", "XDG_CONFIG_HOME") and pathlib.Path(value).is_relative_to(root):
                 value = pathlib.Path("/work") / pathlib.Path(value).relative_to(root)
             args += ["-e", f"{key}={value}"]
         self.proc = subprocess.Popen([*args, IMAGE, "sh", "-c", setup, "pi", *cli, "--extension", f"/plugin/{extension}",

@@ -26,8 +26,8 @@ how it changed since last month.
 - **Says when things change.** "I stopped running, the knee is bad" becomes an update, and the old plan stays as
   [history](../memory-over-time.md#changed-or-wrong).
 - **Decides what is private.** Somni leaves out health and money unless told otherwise, and says so when it does.
-  Walt allowed three things and used `/somni-doctor privacy` for the rest. Only `/somni-dream` honours what he allowed: the
-  journal still leaves it out, so what the knee is doing goes in a reflection.
+  Walt allowed three things, everywhere, and used `/somni-doctor privacy` for the rest. The journal keeps them too, so it says what
+  the knee is doing.
 
 ## Settings
 

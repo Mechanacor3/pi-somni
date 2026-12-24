@@ -79,7 +79,8 @@ class StoreCase(unittest.TestCase):
 
     def at(self, moment, **settings):
         """Set the time and the privacy settings for what follows."""
-        env = {"SOMNI_NOW": moment, "SOMNI_PRIVACY_KEEP": "", "SOMNI_PRIVACY_NEVER": "", "SOMNI_PRIVACY_SECRETS": "", **settings}
+        env = {"SOMNI_NOW": moment, "SOMNI_PRIVACY_KEEP": "", "SOMNI_PRIVACY_NEVER": "", "SOMNI_PRIVACY_SECRETS": "",
+               "SOMNI_PRIVACY_FILTER": "", **settings}
         patcher = patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -103,6 +104,9 @@ class StoreCase(unittest.TestCase):
 
     def dream(self, *operations, memory=None, **options):
         return (memory or self.memory).dream({"schema": 1, "operations": list(operations)}, allow_empty=True, **options)
+
+    def request(self, method, **args):
+        return S._handle_request(self.memory, method, args, writable=True, viewed=set())
 
     def on_disk(self, name="project"):
         return b"".join(p.read_bytes() for p in sorted((self.root / name).rglob("*")) if p.is_file()).decode("utf-8", "replace")
@@ -321,9 +325,6 @@ class Insisting(StoreCase):
 
 
 class Redreaming(StoreCase):
-    def request(self, method, **args):
-        return S._handle_request(self.memory, method, args, writable=True, viewed=set())
-
     def test_changing_the_setting_offers_the_skipped_records_again(self):
         self.say("I'm allergic to peanuts", "I like short emails")
         self.dream(SKIP)
@@ -441,7 +442,90 @@ class Redreaming(StoreCase):
         self.assertEqual(self.memory.load().redreamable(), [])
 
 
+class FilterOff(StoreCase):
+    """privacy.filter: off, the user's "keep everything"."""
+
+    def test_secrets_are_kept_unless_the_user_chose_otherwise(self):
+        key = "sk-proj-abcdefghij0123456789"
+        for settings, kept in (({"SOMNI_PRIVACY_FILTER": "0"}, True), ({"SOMNI_PRIVACY_FILTER": "off"}, False),
+                               ({"SOMNI_PRIVACY_FILTER": "0", "SOMNI_PRIVACY_SECRETS": "mask"}, False)):
+            with self.subTest(settings=settings):
+                self.at("2026-01-01T09:00:00Z", **settings)
+                name = f"p{len(list(self.root.iterdir()))}"
+                self.say(f"the key is {key}", memory=self.open(name))
+                self.assertEqual(key in self.on_disk(name), kept)
+
+    def test_what_was_left_out_comes_back_without_asking_a_model(self):
+        self.say("I take lisinopril", "I owe the bank 900")
+        self.dream(SKIP, {**SKIP, "ref": "t000002", "kind": "money"}, strict=True)
+        self.at("2026-01-02T09:00:00Z", SOMNI_PRIVACY_FILTER="0")
+        self.assertEqual(self.memory.load().redreamable(), ["t000001", "t000002"])
+        asked = self.request("allow_question")
+        out = self.request("allow_answer", refs=asked["refs"], reply=asked["reply"])
+        self.assertEqual((out["allowed"], out["refused"]), ({"t000001": "everything", "t000002": "everything"}, []))
+        self.at("2026-01-02T09:00:00Z", SOMNI_PRIVACY_FILTER="0", SOMNI_PRIVACY_NEVER="my debts")
+        asked = self.request("allow_question")
+        self.assertNotIn("reply", asked, "something is off limits, so the messages have to be compared with that")
+        self.assertIn("The user allowed: everything, except what is off limits", asked["prompt"])
+        out = self.request("allow_answer", refs=asked["refs"],
+                           reply='{"messages": [{"message": 1, "by": "all"}, {"message": 2, "by": null}]}')
+        self.assertEqual((out["allowed"], out["refused"]), ({"t000001": "everything"}, ["t000002"]))
+
+    def test_a_dream_that_still_leaves_something_out_is_told_while_it_can_fix_that(self):
+        self.say("I take lisinopril")
+        self.at("2026-01-01T10:00:00Z", SOMNI_PRIVACY_FILTER="0", SOMNI_PRIVACY_NEVER="my debts")
+        pass_ = lambda **skip: json.dumps({"schema": 1, "operations": [{**SKIP, **skip}]})  # noqa: E731
+        with self.assertRaisesRegex(S.MemoryError, "turned the privacy filter off, so nothing in t000001"):
+            self.request("dream", proposal_json=pass_(), check=True)
+        self.request("dream", proposal_json=pass_(kind="never"), check=True)
+        self.assertEqual(self.memory.load().skips()["t000001"]["current"], True)
+
+    def test_the_filter_itself_does_not_change_how_older_passes_compare(self):
+        with_filter = P.fingerprint("salt", {"SOMNI_PRIVACY_KEEP": "tea"})
+        self.assertEqual(P.fingerprint("salt", {"SOMNI_PRIVACY_KEEP": "tea", "SOMNI_PRIVACY_FILTER": "1"}), with_filter)
+        off = {"SOMNI_PRIVACY_KEEP": "tea", "SOMNI_PRIVACY_FILTER": "0"}
+        self.assertNotEqual(P.fingerprint("salt", off), with_filter)
+        self.assertEqual(P.fingerprint("salt", off, strict=True), P.fingerprint("salt", off))
+
+
+class BeforeSaving(StoreCase):
+    """A daydream or journal entry asks what the user allows before it is saved."""
+
+    def test_only_known_records_are_compared_and_nothing_is_written(self):
+        self.say("I'm allergic to peanuts", "I owe the bank 900", "Lunch is at noon")
+        skips = [{"ref": "t000001", "kind": "health"}, {"op": "skip", "ref": "t000002", "kind": "money"}, {"ref": "t000009", "kind": "id"},
+                 {"ref": "t000003", "kind": "never"}, {"ref": ["t000003"], "kind": "id"}, "t000003"]
+        self.assertEqual(self.request("allow_among", skips=skips)["refs"], [], "nothing is allowed")
+        os.environ["SOMNI_PRIVACY_KEEP"] = "allergies"
+        before = self.on_disk()
+        asked = self.request("allow_among", skips=skips)
+        self.assertEqual(asked["refs"], ["t000001", "t000002"])
+        self.assertIn("left out as: money", asked["prompt"])
+        out = self.request("allow_among", skips=skips, reply='{"messages": [{"message": 1, "by": "allergies"}, {"message": 2, "by": "money"}]}')
+        self.assertEqual(out, {"allowed": {"t000001": "allergies"}}, "the user never said money")
+        self.assertEqual(self.on_disk(), before)
+        self.assertEqual(self.request("allow_among", skips="all")["refs"], [])
+
+
 class Guide(unittest.TestCase):
+    def test_with_the_filter_off_nothing_is_too_private_but_what_is_off_limits(self):
+        off = {"SOMNI_PRIVACY_FILTER": "0"}
+        for options in ({}, {"strict": True}, {"skips": False}, {"skips": False, "strict": True, "listed": True}):
+            with self.subTest(options=options):
+                told = guide(off, **options)
+                self.assertIn("wants everything remembered", told)
+                self.assertNotIn("skip", told)
+                self.assertNotIn("left_out", told)
+                self.assertIn("The one exception is what they put off limits themselves: my divorce.", guide({**off, "SOMNI_PRIVACY_NEVER": "my divorce"}, **options))
+        self.assertIn('"kind":"never"', guide({**off, "SOMNI_PRIVACY_NEVER": "my divorce"}))
+
+    def test_the_journal_names_what_it_leaves_out_when_the_settings_may_allow_it(self):
+        strict = {"skips": False, "strict": True}
+        self.assertNotIn("left_out", guide({}, **strict))
+        told = guide({"SOMNI_PRIVACY_KEEP": "allergies"}, **strict, listed=True)
+        self.assertIn('{"ref":"t000012","kind":"health"} to left_out', told)
+        self.assertNotIn("allergies.", told, "a writer that reads of exceptions makes more of its own")
+
     def test_the_users_words_reach_the_dreamer(self):
         plain = guide({})
         self.assertIn('"op":"skip"', plain)

@@ -315,6 +315,9 @@ def settings_change(life):
     asked = ask("allow_question")
     reply = json.dumps({"messages": [{"message": 1, "detail": "a medicine", "by": "blood pressure medicine"}]})
     ask("allow_answer", {"writable": False}, refs=[], reply="")
+    left_out = [{"ref": "t000008", "kind": "health"}, {"ref": "t999999", "kind": "health"}]
+    ask("allow_among", skips=left_out)
+    ask("allow_among", skips=left_out, reply=reply)
     ask("allow_answer", refs=["t000001"], reply=reply)
     ask("allow_answer", refs=(asked or {}).get("refs", []), reply=reply)
     ask("recent", redream=["t000008"])

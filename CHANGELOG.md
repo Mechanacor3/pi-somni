@@ -8,6 +8,12 @@
 - **[Eight profiles](docs/profiles/README.md)** to start from, from one big codebase to no code at all. Each is a made-up person with
   their week, how they use Somni and a `somni.conf`. They replace the three example setups; [schedules and
   harnesses](docs/setups.md) stay where they were.
+- **What you allow holds everywhere.** `privacy.keep` reached the night dream only; daydreams and the journal left those things out
+  all the same. Now they keep them too.
+- **...or in one project.** When you allow something or put it off limits, Pi asks whether you mean every project or
+  this one. The second goes in [a file of your own](docs/privacy.md#everywhere-or-in-one-project) that a cloned repository can't touch.
+- **Yolo: keep everything.** [`/somni-privacy`](docs/privacy.md#keep-everything) shows and changes what Somni may remember, and can
+  turn the filter off altogether, secrets included, here or everywhere. Off limits stays off limits. It is off only if you say so.
 - **For developers.** `python3 tests/profiles.py v0.14.2` lists which profiles a change touches, and
   [each has an opinion](docs/profiles/README.md#asking-them-about-a-change) to weigh.
 

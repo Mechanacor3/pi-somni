@@ -69,7 +69,8 @@ reason for. Fewer lines are better: every line should answer something they said
 | They say | Setting | Tell them |
 |---|---|---|
 | "never remember X" | `privacy.never: X` | A rule their model follows, not a lock. It works from now on; see [below](#changing-it-later) for what is already there |
-| "it's fine to know my X" (health, money) | `privacy.keep: X` | Only `/somni-dream` honours this. The journal and daydreams still leave it out |
+| "it's fine to know my X" (health, money) | `privacy.keep: X` | It holds everywhere: memory, the journal, every project. For one project only, see "Which file" |
+| "just keep everything, I don't care" | `privacy.filter: off` | Health, money, other people's secrets and passwords, in plain text on their computer, sent to their model provider when relevant. `/somni-privacy on` goes back |
 | "what was that exact link or number?" | `keen_mind.enabled: true` | Keeps the original words for as long as they like |
 | "it forgets what we did this morning" | `daydreams.every_minutes: 30`, `daydreams.fork: true` | Extra model calls while they work |
 | "I come back to things months later" | `memory.forget_after_days: 90`, `memory.decay: 0.3` | More is kept, for longer |
@@ -85,7 +86,8 @@ When wishes clash, the more private one wins, then the cheaper one; say what the
 [Settings](../../docs/settings.md). Never invent a key. If Somni can't do what they want, say so.
 
 **Which file.** `~/.config/somni/somni.conf` is their own and applies everywhere. `.pi/somni.conf` belongs to one project and
-may be shared with others who use it, so nothing personal goes in there. Some keys work only in their own file.
+may be shared with others who use it, so nothing personal goes in there. Some keys work only in their own file. For a private choice
+in one project, run `"$SOMNI" config add --here privacy.keep "X"` in that folder, once they agree: it goes in a file of their own, outside it.
 
 ## 4. Say the plan, get a yes
 
@@ -93,7 +95,7 @@ In a few plain lines: which profile and what you changed, what it will remember,
 files you will write. Show the file. Then ask.
 
 Point out each of these by name and get a clear yes, since they keep more, cost more or can do more: `keen_mind.enabled`,
-`privacy.keep`, `privacy.secrets`, `daydreams`, `actions`, `deepsleep`, and a `search.embeddings_url` that isn't on their own
+`privacy.keep`, `privacy.secrets`, `privacy.filter`, `daydreams`, `actions`, `deepsleep`, and a `search.embeddings_url` that isn't on their own
 computer. Never turn one on because you think they'd like it.
 
 ## 5. Install, check, then write
@@ -159,9 +161,8 @@ daydreams:
 ```
 
 The plan, as you'd say it: "I started from the diary-type setup. It'll remember your plans, trades and results, and what you learned
-from them. No account numbers, no cheese. It thinks for a moment every half hour while you trade, which uses some of your model
-plan. One catch: the automatic journal leaves money out even though you allowed it, so write your results with `/somni-reflect`,
-which no model reads. OK to install?"
+from them, and writes a journal of each day. No account numbers, no cheese. It thinks for a moment every half hour while you trade,
+which uses some of your model plan. OK to install?"
 
 You left out Keen Mind, since nobody asked for exact old quotes, and mentioned `somni outcome`, which records how a trade
 really ended so that dreams can learn from it.

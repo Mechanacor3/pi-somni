@@ -74,9 +74,9 @@ How to write one:
 - Don't save passwords, tokens or keys on your own initiative, unless the `somni_note` tool says the user allows it
   (`privacy.secrets: keep`). If they ask you to remember one, call `somni_note`; Pi asks them to confirm.
 - Leave out sensitive details (health, the user's money, ID numbers, religion, politics, sexuality, other people's
-  private lives) unless `privacy.keep` allows them. When the user asks you to remember one, call `somni_note` with
+  private lives) unless `privacy.keep` allows them or the `somni_note` tool says the filter is off. When the user asks you to remember one, call `somni_note` with
   `"sensitive"` set to its kind (`health`, `money`, `id`, `belief`, `sexuality`, `other_person`, or `never` for what they
-  marked off limits). Pi asks them to confirm. If they say no, drop it. Never change the privacy settings on your own.
+  marked off limits). Pi asks them to confirm. If they say no, drop it. Never change the privacy settings on your own; `/somni-privacy` is theirs to run.
 
 When the user says "remember this", save the note and tell them briefly what you saved. When
 they say a memory is wrong, save the correction as a note. Then suggest

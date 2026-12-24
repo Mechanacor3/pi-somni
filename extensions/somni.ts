@@ -97,15 +97,24 @@ const WORD_GUIDE = (() => {
 	return "## Using a learned action word\nCall it like any tool; it returns JSON. If one of its calls fails, the word " +
 		"stops and earlier calls stay done. Check the effect before you rely on its result.";
 })();
-/** The privacy setting as the note tool states it. Dreams get the longer version from somni/privacy.py. */
-const NOTE_PRIVACY = (process.env.SOMNI_PRIVACY_SECRETS === "keep" ? "The user allows saving a password, key or token the agent " +
-	"will need to use or report: put its value in text, with what it opens, and a gist that names it without the value. "
-	: "Don't save secrets on your own initiative. ") + "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
-	"sexuality, other people's private lives) on your own initiative" +
-	(process.env.SOMNI_PRIVACY_KEEP?.trim() ? `, except what they allow: ${process.env.SOMNI_PRIVACY_KEEP.trim()}` : "") + ". " +
-	(process.env.SOMNI_PRIVACY_NEVER?.trim() ? `Off limits: ${process.env.SOMNI_PRIVACY_NEVER.trim()}. ` : "") +
-	"When the user asks you to remember such a thing, call this tool with sensitive set to its kind: Pi asks them to confirm, " +
-	"and saves it if they do. ";
+/** The user turned the privacy filter off (`privacy.filter`), as somni/privacy.py reads it. */
+const filterOff = () => process.env.SOMNI_PRIVACY_FILTER?.trim() === "0";
+/** The privacy setting as the note tool states it, as it is now. Dreams get the longer version from somni/privacy.py. */
+function notePrivacy() {
+	const keep = process.env.SOMNI_PRIVACY_KEEP?.trim(), never = process.env.SOMNI_PRIVACY_NEVER?.trim();
+	const secrets = process.env.SOMNI_PRIVACY_SECRETS?.trim() || (filterOff() ? "keep" : "mask");
+	const ask = "call this tool with sensitive set to its kind: Pi asks them to confirm, and saves it if they do. ";
+	return (secrets === "keep" ? "The user allows saving a password, key or token the agent " +
+		"will need to use or report: put its value in text, with what it opens, and a gist that names it without the value. "
+		: "Don't save secrets on your own initiative. ") +
+		(filterOff() ? "The user turned the privacy filter off: save sensitive details (health, money, ID or account numbers, religion, " +
+			"politics, sexuality, other people's private lives) like anything else, without asking. "
+			: "Don't save sensitive details (health, the user's own money, ID or account numbers, religion, politics, " +
+			`sexuality, other people's private lives) on your own initiative${keep ? `, except what they allow: ${keep}` : ""}. `) +
+		(never ? `Off limits: ${never}. ` : "") +
+		(!filterOff() ? "When the user asks you to remember such a thing, " + ask
+			: never ? "When the user asks you to remember something off limits, " + ask : "");
+}
 /** The kinds of detail that stay out, as the user is told of them. Kept in step with KINDS in somni/privacy.py by a test. */
 const SENSITIVE: Record<string, string> = { health: "your health", money: "your money or an account number",
 	id: "an ID or membership number", belief: "religion or politics", sexuality: "your sexuality",
@@ -318,6 +327,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	personalReview?: string[]; // daydream sources shown to this night pass
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
+	askedAllowed?: boolean; // what it was about to leave out has been compared with the user's settings, before saving
 	adding?: boolean; // the pass is saved, but it skipped something the user allowed: one more submission adds that
 	through?: number; remaining?: number }; // one pass of a backlog: it reviews records up to `through`, `remaining` wait
 type Stage = "model" | "read" | "submit" | "worker";
@@ -400,9 +410,19 @@ function skippedNotice(pass: { skipped?: string; personal_skipped?: number; pers
 		"kept anyway, /somni-doctor privacy does that." : "");
 }
 
+/** The skip operations of a proposal that may not be valid yet. */
+function skipsOf(proposal: string) {
+	try {
+		const operations = JSON.parse(proposal)?.operations;
+		return Array.isArray(operations) ? operations.filter((op: any) => op?.op === "skip") : [];
+	} catch {
+		return [];
+	}
+}
+
 /** What dreams are told about sensitive details, from the user's privacy settings (`strict`: not what they allowed), and how many records wait for a re-dream. */
-function privacyPolicy({ skips = true, strict = false } = {}) {
-	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict });
+function privacyPolicy({ skips = true, strict = false, listed = false } = {}) {
+	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict, listed });
 }
 
 /** The one-line notice for a committed live pass, or undefined if `pass` isn't a new one. */
@@ -724,15 +744,36 @@ export default function (pi: ExtensionAPI) {
 		const done: string[] = [], allowed: Record<string, string> = {};
 		let rest = "";
 		for (;;) {
-			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_question", { dream, done });
+			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string; reply?: string }>("allow_question", { dream, done });
 			if (!ask.refs.length) return { allowed, rest, refused: done.length - Object.keys(allowed).length };
-			const reply = await askFresh(ask.system, asText(ask.prompt), ctx, signal);
+			const reply = ask.reply ?? await askFresh(ask.system, asText(ask.prompt), ctx, signal);
 			if (!reply) return undefined;
 			const out = await getBackend().request<{ allowed: Record<string, string>; rest: string }>("allow_answer", { refs: ask.refs, reply });
 			Object.assign(allowed, out.allowed);
 			rest = out.rest;
 			done.push(...ask.refs);
 			if (dream) return { allowed, rest, refused: done.length - Object.keys(allowed).length };
+		}
+	}
+
+	/**
+	 * What a daydream or the journal is about to leave out, compared with what the user allows, before it is saved: those
+	 * writers follow the strict rules, as a night does, but no later step would let anything in. Asked once per run, and only
+	 * when the user allows something. Returns what to tell the writer, or "" when nothing changes.
+	 */
+	async function allowedAfterAll(run: DreamRun, skips: unknown, ctx: any, signal?: AbortSignal) {
+		if (run.askedAllowed || !process.env.SOMNI_PRIVACY_KEEP?.trim() || filterOff() || !Array.isArray(skips) || !skips.length) return "";
+		run.askedAllowed = true;
+		try {
+			const ask = await getBackend().request<{ refs: string[]; system: string; prompt: string }>("allow_among", { skips });
+			const reply = ask.refs.length ? await askFresh(ask.system, asText(ask.prompt), ctx, signal) : "";
+			if (!reply) return "";
+			const { allowed } = await getBackend().request<{ allowed: Record<string, string> }>("allow_among", { skips, reply });
+			if (!Object.keys(allowed).length) return "";
+			run.submissions--; // being told this isn't a failed attempt
+			return allowedList(allowed);
+		} catch {
+			return ""; // it stays left out, as marked, and the next night compares it again
 		}
 	}
 
@@ -1353,12 +1394,12 @@ ${candidateGuide(candidates)}`;
 			return { content: [...asText(`[${params.ref}] image_sha256=${sha256}`), image], details: { ref: params.ref, sha256 } };
 		},
 	});
-	pi.registerTool({
+	const registerNote = () => pi.registerTool({
 		name: "somni_note",
 		label: "Somni note",
 		description:
 			"Add a durable memory claim: something that will help in a later session, such as the user's preference or correction, " +
-			"a project fact, or a fix that worked. " + NOTE_PRIVACY + "Cite transcript IDs as evidence; 'verified' requires an exact quote " +
+			"a project fact, or a fix that worked. " + notePrivacy() + "Cite transcript IDs as evidence; 'verified' requires an exact quote " +
 			"or the image_sha256 of a stored image from each record. Use 'uncertain' for interpretations. Salience 1-5. " +
 			"For longer claims, an optional one-line gist of up to 160 UTF-8 bytes appears in the memory index. " +
 			"Set standing: true when the user tells you how they want work done from now on (\"I like 2-space indents\"): " +
@@ -1382,6 +1423,7 @@ ${candidateGuide(candidates)}`;
 			const secrets = await getBackend().request<string[]>("secrets_in", { texts: [params.text, params.gist, ...quotes] });
 			// Like git add on an ignored file: say why it would be left out, and let the user insist. Their yes comes from
 			// Pi's own dialog, so nothing the model read or wrote can give it.
+			if (filterOff() && sensitive !== "never") sensitive = undefined;
 			if (sensitive || secrets.length) {
 				const about = [...(sensitive ? [SENSITIVE[sensitive]] : []), ...(secrets.length ? [`a secret (${secrets.join(", ")})`] : [])].join(" and ");
 				if (!ctx?.hasUI) throw new Error(`Not saved: this is about ${about}, so the user has to confirm it themselves, in interactive Pi.`);
@@ -1396,6 +1438,7 @@ ${candidateGuide(candidates)}`;
 			return { content: asText(`saved ${id}${params.insisted ? ", as the user confirmed" : ""}`), details: { id } };
 		},
 	});
+	registerNote();
 	pi.registerTool({
 		name: "somni_dream",
 		label: "Somni dream",
@@ -1417,6 +1460,12 @@ ${candidateGuide(candidates)}`;
 			if ((run.result && !run.adding) || run.submitting) throw new Error("Only one dream pass can be committed per command.");
 			run.submitting = true;
 			try {
+				if (run.kind === "daydream") {
+					const allowed = await allowedAfterAll(run, skipsOf(params.proposal_json), ctx, signal);
+					if (allowed) return { content: asText("Nothing is saved yet. The user's own settings let in some of what this pass skips, and they come " +
+						"before the privacy rules above. Call somni_dream again with the whole proposal, adding these in place of their skips:\n" + allowed),
+						details: { saved: false } as any };
+				}
 				const pass = {
 					proposal_json: params.proposal_json,
 					...(run.kind === "wiki" ? { wiki_only: true } : {}),
@@ -1468,20 +1517,27 @@ ${candidateGuide(candidates)}`;
 		},
 	});
 
-	pi.registerTool({
+	const registerJournal = () => pi.registerTool({
 		name: "somni_journal",
 		label: "Somni journal",
 		description: "Only during /somni-journal: save the day's journal entry, markdown notes about the day. End each " +
 			"note with the records it comes from as [t000123] (records from that day only); cite a claim as [n000123]. " +
 			"An entry that cites a record from another day, or none at all, is refused with the reason; fix it and resubmit.",
-		parameters: Type.Object({ date: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }), body: Type.String({ maxLength: 8192 }) }),
-		async execute(_id: string, params: { date: string; body: string }) {
+		parameters: Type.Object({ date: Type.String({ pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }), body: Type.String({ maxLength: 8192 }),
+			// Only where the settings can let something in after all: a field with no use changes what a model writes.
+			...(process.env.SOMNI_PRIVACY_KEEP?.trim() && !filterOff() ? { left_out: Type.Optional(Type.Array(Type.Object({ ref: Type.String(), kind: Type.String() }),
+				{ description: "the records whose private detail the entry leaves out, and its kind, never the detail" })) } : {}) }),
+		async execute(_id: string, { left_out, ...params }: { date: string; body: string; left_out?: unknown }, signal: AbortSignal | undefined,
+				_update: unknown, ctx: any) {
 			const backend = requireWriteAccess();
 			const run = state.dream;
 			if (!run || run.kind !== "journal") throw new Error("journal entries are written only during /somni-journal");
 			if (run.result || run.submitting) throw new Error("Only one journal entry can be saved per pass.");
 			run.submitting = true;
 			try {
+				const allowed = await allowedAfterAll(run, left_out, ctx, signal);
+				if (allowed) return { content: asText("Not saved yet. The user's own settings let in some of what this entry leaves out, and they come before " +
+					"the privacy rules above. Call somni_journal again with the whole entry, now with these details:\n" + allowed), details: { saved: false } as any };
 				const out = await backend.request<any>("journal", params);
 				run.result = out;
 				return { content: asText(out), details: out };
@@ -1495,6 +1551,8 @@ ${candidateGuide(candidates)}`;
 			}
 		},
 	});
+
+	registerJournal();
 
 	pi.registerTool({
 		name: "somni_share",
@@ -1723,39 +1781,110 @@ ${candidateGuide(candidates)}`;
 		requireWriteAccess();
 		const LEAVE = "Leave it out, as now", ONCE = "Keep this one", KEEP = "Keep things like this from now on",
 			NEVER = "Never keep things like this";
-		const asked: string[] = [], once: string[] = [];
-		const add = { "privacy.keep": [] as string[], "privacy.never": [] as string[] };
+		const asked: string[] = [], once: string[] = [], changes: PrivacyChange[] = [];
 		for (const [n, item] of items.entries()) {
 			const choice = await ctx.ui.select(`${n + 1} of ${items.length}. You said, ${quote(item)}\nSomni chose to forget what this says about ${item.about}.`,
 				[LEAVE, ONCE, KEEP, NEVER]);
 			if (choice === undefined) break;
 			if (choice === KEEP || choice === NEVER) {
-				const words = (await ctx.ui.input(choice === KEEP ? "In your own words, what may Somni keep?" : "In your own words, what is off limits?",
-					choice === KEEP ? "for example: allergies and what I eat" : "for example: anything about my divorce"))?.trim();
-				if (!words) continue;
-				add[choice === KEEP ? "privacy.keep" : "privacy.never"].push(words);
+				const change = await askChange(ctx, choice === KEEP ? "privacy.keep" : "privacy.never");
+				if (!change) continue;
+				changes.push(change);
 			}
 			asked.push(item.ref);
 			if (choice === ONCE || choice === KEEP) once.push(item.ref);
 		}
-		const changes = Object.entries(add).filter(([, words]) => words.length);
-		if (changes.length && !await ctx.ui.confirm("Save this in your Somni settings?",
-			changes.map(([key, words]) => `${key}: add "${words.join("; ")}"`).join("\n"))) {
-			return notify(ctx, "Somni: nothing was changed.");
-		}
-		const settings: { keep?: string; never?: string } = {};
-		for (const [key, words] of changes) {
-			const result = await offline("config.py", ["add", "--cwd", ctx.cwd, "--", key, words.join("; ")]);
-			if (result.code !== 0) return notify(ctx, `Somni could not save ${key}. ${result.err.trim()}`);
-			const saved = JSON.parse(result.out) as { file: string; merged: string };
-			const name = key === "privacy.keep" ? "SOMNI_PRIVACY_KEEP" : "SOMNI_PRIVACY_NEVER";
-			process.env[name] = settings[key === "privacy.keep" ? "keep" : "never"] = saved.merged;
-			CONFIG.applied.add(name);
-			notify(ctx, `Somni: saved ${key} in ${saved.file}.`);
-		}
-		await getBackend().request("privacy_answer", { ...settings, asked });
+		if (!await savePrivacy(ctx, changes, asked)) return;
 		if (once.length) await redream(ctx, once);
 	}
+
+	type PrivacyChange = { key: "privacy.keep" | "privacy.never" | "privacy.filter"; words: string; here: boolean };
+	const EVERYWHERE = "In every project", ONLY_HERE = "In this project only";
+
+	/** The user's own words for what to allow or put off limits, and where it holds. Undefined if they gave none. */
+	async function askChange(ctx: ExtensionCommandContext, key: "privacy.keep" | "privacy.never"): Promise<PrivacyChange | undefined> {
+		const keep = key === "privacy.keep";
+		const words = (await ctx.ui.input(keep ? "In your own words, what may Somni keep?" : "In your own words, what is off limits?",
+			keep ? "for example: allergies and what I eat" : "for example: anything about my divorce"))?.trim();
+		if (!words) return undefined;
+		const where = await ctx.ui.select(`Where may Somni ${keep ? "keep" : "never keep"} this? "${words}"`, [EVERYWHERE, ONLY_HERE]);
+		return where === undefined ? undefined : { key, words, here: where === ONLY_HERE };
+	}
+
+	/** Save the user's privacy choices in their own settings, once they confirm, and use them from now on. */
+	async function savePrivacy(ctx: ExtensionCommandContext, changes: PrivacyChange[], asked: string[] = []) {
+		const place = (change: PrivacyChange) => change.here ? "this project only" : "every project";
+		if (changes.length && !await ctx.ui.confirm("Save this in your Somni settings?",
+			changes.map((c) => `${c.key}: add "${c.words}" (${place(c)})`).join("\n"))) {
+			notify(ctx, "Somni: nothing was changed.");
+			return false;
+		}
+		return applyPrivacy(ctx, changes, asked);
+	}
+
+	async function applyPrivacy(ctx: ExtensionCommandContext, changes: PrivacyChange[], asked: string[] = []) {
+		const settings: { keep?: string; never?: string; filter?: string } = {};
+		for (const { key, words, here } of changes) {
+			const where = [...(here ? ["--here"] : []), "--cwd", ctx.cwd];
+			const result = await offline("config.py", key === "privacy.filter" ? ["filter", ...where, words] : ["add", ...where, "--", key, words]);
+			if (result.code !== 0) {
+				notify(ctx, `Somni could not save ${key}. ${result.err.trim()}`);
+				return false;
+			}
+			const saved = JSON.parse(result.out) as { file: string; merged: string | boolean; source: string };
+			const [field, name] = ({ "privacy.keep": ["keep", "SOMNI_PRIVACY_KEEP"], "privacy.never": ["never", "SOMNI_PRIVACY_NEVER"],
+				"privacy.filter": ["filter", "SOMNI_PRIVACY_FILTER"] } as const)[key];
+			process.env[name] = settings[field] = typeof saved.merged === "boolean" ? (saved.merged ? "1" : "0") : saved.merged;
+			CONFIG.applied.add(name);
+			notify(ctx, `Somni: saved ${key} in ${saved.file}.`);
+			if (key === "privacy.filter" && saved.merged !== (words === "on")) {
+				notify(ctx, `Somni: the filter stays ${saved.merged ? "on" : "off"} in this project, because ${saved.source} says so.`);
+			}
+		}
+		await getBackend().request("privacy_answer", { ...settings, asked });
+		if (changes.length) registerNote(); // its description states the settings
+		return true;
+	}
+
+	pi.registerCommand("somni-privacy", {
+		description: "What Somni may remember about you: see it, allow something, put something off limits, or turn the filter off and keep " +
+			"everything. `/somni-privacy yolo` goes straight to that, `/somni-privacy on` turns the filter on again",
+		getArgumentCompletions: (prefix) => ["yolo", "on"].filter((word) => word.startsWith(prefix)).map((word) => ({ value: word, label: word })),
+		handler: async (args, ctx) => {
+			const asked = args?.trim().toLowerCase() ?? "";
+			const keep = process.env.SOMNI_PRIVACY_KEEP?.trim(), never = process.env.SOMNI_PRIVACY_NEVER?.trim();
+			const secrets = process.env.SOMNI_PRIVACY_SECRETS?.trim() || (filterOff() ? "keep" : "mask");
+			const secretsAre = secrets === "keep" ? "kept in full" : secrets === "hint" ? "cut down to a hint" : "masked";
+			const now = (filterOff() ? "The filter is off: Somni remembers everything, health and money included."
+				: `The filter is on: Somni leaves out health, money, ID numbers, religion, politics, sexuality and other people's private lives${keep ? `, except what you allow: ${keep}` : ""}.`) +
+				` Passwords and keys are ${secretsAre}.${never ? ` Off limits: ${never}.` : ""}`;
+			if (!ctx.hasUI) return console.error(`${now}\nTo change it outside interactive Pi: somni config filter off|on, somni config add privacy.keep "..."`);
+			requireWriteAccess();
+			const ALLOW = "Allow something", FORBID = "Put something off limits", REVIEW = "Go through what was left out recently",
+				YOLO = "Yolo: don't filter, keep everything", ON = "Turn the filter on again";
+			const choice = asked === "yolo" || asked === "off" ? YOLO : asked === "on" ? ON
+				: await ctx.ui.select(now, [...(filterOff() ? [] : [ALLOW]), FORBID, ...(filterOff() ? [ON] : [REVIEW, YOLO])]);
+			if (choice === undefined) return;
+			if (choice === REVIEW) return reviewPrivacy(ctx);
+			if (choice === ALLOW || choice === FORBID) {
+				const change = await askChange(ctx, choice === ALLOW ? "privacy.keep" : "privacy.never");
+				if (change && await savePrivacy(ctx, [change]) && choice === ALLOW) await redream(ctx);
+				return;
+			}
+			const where = await ctx.ui.select(choice === YOLO ? "Keep everything, where?" : "Turn the filter on, where?", [EVERYWHERE, ONLY_HERE]);
+			if (where === undefined) return;
+			const spelled = [...(never ? [`what you put off limits (${never})`] : []),
+				...(process.env.SOMNI_PRIVACY_SECRETS?.trim() && secrets !== "keep" ? [`passwords and keys, because you set privacy.secrets to ${secrets}`] : [])];
+			if (choice === YOLO && !await ctx.ui.confirm(`Keep everything ${where === ONLY_HERE ? "in this project" : "in every project"}?`,
+				"Somni will remember health, money, ID numbers, other people's private lives, and passwords and keys, in memory and the journal. It is plain text on this " +
+				"machine, and goes to your model provider whenever it is relevant." +
+				(spelled.length ? ` Still left out: ${spelled.join(" and ")}.` : "") +
+				" What was left out in the last weeks is looked at again now; masked passwords can't be brought back.")) {
+				return notify(ctx, "Somni: nothing was changed.");
+			}
+			if (await applyPrivacy(ctx, [{ key: "privacy.filter", words: choice === YOLO ? "off" : "on", here: where === ONLY_HERE }]) && filterOff()) await redream(ctx);
+		},
+	});
 
 	pi.registerCommand("somni-deepsleep", {
 		description: "Deep sleep: build or improve one learned procedure (action word), trying it live with the tools in " +
@@ -1868,7 +1997,9 @@ ${candidateGuide(candidates)}`;
 				notify(ctx, `Somni: nothing was recorded on ${day.date}, so there is no journal to write.`);
 				return undefined;
 			}
-			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true })).guide);
+			const listed = Boolean(process.env.SOMNI_PRIVACY_KEEP?.trim()) && !filterOff();
+			if (listed) registerJournal(); // its left_out field, also when the setting is newer than this session
+			return journalPrompt(day, (await privacyPolicy({ skips: false, strict: true, listed })).guide);
 		}, "journal"),
 	});
 

@@ -23,7 +23,8 @@
                                                 erase something from memory for good; asks you what goes (a terminal only)
     somni config template                       print a commented config file with every setting
     somni config show [--cwd DIR]               print every setting's value and where it came from
-    somni config add privacy.keep TEXT          add to what Somni may keep (or privacy.never: must not)
+    somni config add [--here] privacy.keep TEXT add to what Somni may keep (or privacy.never: must not); --here: this project only
+    somni config filter on|off [--here]         the privacy filter: off keeps everything, secrets included
     somni config table                          print the settings table in docs/settings.md
 """
 import pathlib

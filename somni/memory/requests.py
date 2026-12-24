@@ -294,7 +294,8 @@ def _journal(s, args):
 
 @_handles("privacy")
 def _privacy(s, args):
-    return {"guide": _privacy_module().guide(skips=args.get("skips") is not False, strict=args.get("strict") is True),
+    return {"guide": _privacy_module().guide(skips=args.get("skips") is not False, strict=args.get("strict") is True,
+                                             listed=args.get("listed") is True),
             "redreamable": len(s.memory.load().redreamable())}
 
 
@@ -310,13 +311,30 @@ def _allow_question(s, args):
             if not earlier.get("live"):
                 break
             tonight.append(earlier)
-        refs = sorted({body["ref"] for d in tonight for body in d.get("skipped", ())}) if P.policy()[0] else []
+        refs = sorted({body["ref"] for d in tonight for body in d.get("skipped", ())}) if P.policy()[0] or not P.filtering() else []
         refs = [ref for ref in refs if ref in skips and not skips[ref]["current"]]
     else:
         refs = sorted(set(memory.redreamable()) - set(args.get("done") or []))
     items = [(memory._records_by_id[ref], skips[ref]["kinds"]) for ref in refs
              if ref in skips and ref not in memory._insisted_refs() and "forgotten" not in memory._records_by_id[ref]][:ALLOW_RECORDS]
-    return {"refs": [record["id"] for record, _ in items], "system": P.ALLOW_SYSTEM, "prompt": P.allow_question(items)}
+    return {"refs": [record["id"] for record, _ in items], "system": P.ALLOW_SYSTEM, "prompt": P.allow_question(items),
+            **({"reply": P.allow_everything(len(items))} if not P.filtering() and not P.policy()[1] else {})}
+
+
+@_handles("allow_among")
+def _allow_among(s, args):
+    """Before a daydream or journal entry is saved: does the user allow what it is about to leave out (``skips``, as
+    {"ref", "kind"})? Without ``reply`` the question, with it what may come in. Nothing is written."""
+    P, memory, kinds = _privacy_module(), s.memory.load(), {}
+    for skip in args["skips"] if P.policy()[0] and P.filtering() and isinstance(args.get("skips"), list) else []:
+        ref, kind = (skip.get("ref"), skip.get("kind")) if isinstance(skip, dict) else (None, None)
+        record = memory._records_by_id.get(ref) if isinstance(ref, str) else None
+        if record is not None and "forgotten" not in record and isinstance(kind, str) and kind in P.KINDS and kind != "never":
+            kinds.setdefault(ref, []).append(kind)
+    refs = sorted(kinds)[:ALLOW_RECORDS]
+    if "reply" in args:
+        return {"allowed": {ref: by for ref, by in P.allow_answers(args["reply"], refs).items() if by}}
+    return {"refs": refs, "system": P.ALLOW_SYSTEM, "prompt": P.allow_question([(memory._records_by_id[r], kinds[r]) for r in refs])}
 
 
 @_handles("allow_answer", owner=True, daydream=False)
@@ -351,7 +369,7 @@ def _privacy_review(s, args):
 @_handles("privacy_answer", owner=True, daydream=False)
 def _privacy_answer(s, args):
     """The user answered /somni-doctor privacy; their settings may have changed."""
-    for key, name in (("keep", "SOMNI_PRIVACY_KEEP"), ("never", "SOMNI_PRIVACY_NEVER")):
+    for key, name in (("keep", "SOMNI_PRIVACY_KEEP"), ("never", "SOMNI_PRIVACY_NEVER"), ("filter", "SOMNI_PRIVACY_FILTER")):
         if isinstance(args.get(key), str):
             os.environ[name] = args[key]
     s.memory.privacy_asked(args.get("asked") or [])

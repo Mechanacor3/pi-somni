@@ -223,6 +223,12 @@ def check_store(report, values, cwd, session=None):
                    "raise max_transcript_records in manifest.json limits, or archive the store")
     _check_claim_room(report, "store", memory)
     records, held = memory.secrets_held()
+    if values["privacy.filter"] is False:
+        held_back = [f"what you put off limits ({values['privacy.never']})"] if values["privacy.never"] else []
+        if values["privacy.secrets"] != "keep":
+            held_back.append(f"secrets (privacy.secrets is {values['privacy.secrets']})")
+        report.add("info", "store", "privacy.filter is off: Somni remembers everything, health and money included"
+                   + (f", except {' and '.join(held_back)}" if held_back else "") + ". `/somni-privacy` turns it on again")
     if values["privacy.secrets"] == "keep":
         report.add("info", "store", f"privacy.secrets is keep: passwords and keys are written to memory in full ({records} message(s) "
                    f"and {held} memory(s) hold one); anyone who can read {_short(workspace)} can read them")
@@ -378,6 +384,8 @@ def run(cwd, env=None, session=None):
     report = Report()
     resolved = C.resolve(cwd, env)
     values = {key: item["value"] for key, item in resolved["settings"].items()}
+    if values["privacy.filter"] is False and resolved["settings"]["privacy.secrets"]["source"] == "default":
+        values["privacy.secrets"] = "keep"  # as privacy.secrets_mode reads it
     check_config(report, resolved)
     check_runtime(report, values, live=bool(session))
     memory, store = check_store(report, values, cwd, session)

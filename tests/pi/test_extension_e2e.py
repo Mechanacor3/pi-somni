@@ -674,7 +674,8 @@ class SomniPiEndToEnd(unittest.TestCase):
             self.assertIn("I'm allergic to peanuts", shown)
             self.assertIn("your health", shown)
             self.answer("input", value="allergies")
-            self.assertIn("allergies", self.answer("confirm", confirmed=confirmed))
+            self.answer("select", value="In every project")
+            self.assertIn('privacy.keep: add \\"allergies\\" (every project)', self.answer("confirm", confirmed=confirmed))
             if not confirmed:
                 self.pi.read(lambda r: r.get("method") == "notify" and "nothing was changed" in r.get("message", ""))
                 self.assertEqual(conf.read_text(), "index.bytes: 2048\n")
@@ -686,6 +687,78 @@ class SomniPiEndToEnd(unittest.TestCase):
         memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual((memory.skips(), memory.privacy_review()), ({}, []))
+
+    def test_the_filter_can_be_turned_off_for_one_project_and_what_was_left_out_comes_back(self):
+        self.pi.close()
+        home = self.work / "home"
+        home.mkdir()
+        submit = lambda *ops: [[("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]]  # noqa: E731
+        note = [[("somni_note", {"text": "Owes the bank 900.", "status": "verified", "salience": 3, "sensitive": "money",
+                                 "evidence": [{"ref": "t000001", "quote": "Lunch on Friday"}]})]]
+        self.upstream.script = self.judge({
+            "Lunch on Friday": [], "Save it": note,
+            "Dream pass.": submit({"op": "skip", "ref": "t000001", "kind": "health"}),
+            "Dream pass over records": submit({"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
+                                               "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]})}, [])
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"XDG_CONFIG_HOME": str(home)})
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        for confirmed in (False, True):
+            self.pi.send({"type": "prompt", "message": "/somni-privacy"})
+            self.assertIn("Somni leaves out health", self.answer("select", value="Yolo: don't filter, keep everything"))
+            self.answer("select", value="In this project only")
+            self.assertIn("Keep everything in this project?", self.answer("confirm", confirmed=confirmed))
+            if not confirmed:
+                self.pi.read(lambda r: r.get("method") == "notify" and "nothing was changed" in r.get("message", ""))
+                self.assertEqual(list(home.rglob("*.conf")), [])
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        conf, = home.rglob("*.conf")
+        self.assertEqual((conf.parent.name, conf.read_text().splitlines()[1:]), ("projects", ["privacy.filter: false"]))
+        store = self.work / ".pi" / "somni"
+        self.assertEqual([c["text"] for c in SomniMemory(store, "pi").load().claims.values()], ["Allergic to peanuts."])
+        self.pi.prompt("Save it")  # no dialog: a private note is like any other now
+        self.assertEqual(len(SomniMemory(store, "pi").load().claims), 2)
+        tool = next(t for t in self.upstream.requests[-1]["tools"] if "somni_note" in json.dumps(t))
+        self.assertIn("turned the privacy filter off", json.dumps(tool), "the open session's tool says so too")
+        self.pi.send({"type": "prompt", "message": "/somni-privacy on"})
+        self.answer("select", value="In this project only")
+        self.pi.read(lambda r: r.get("method") == "notify" and "saved privacy.filter" in r.get("message", ""))
+        self.assertIn("privacy.filter: true", conf.read_text())
+
+    @unittest.skipUnless(BINARY, "the daydream worker starts the host Pi binary")
+    def test_a_daydream_adds_what_the_user_allowed_before_it_saves(self):
+        self.pi.close()
+        submit = lambda *ops: [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": ops})})]  # noqa: E731
+        money = {"op": "skip", "ref": "t000001", "kind": "money"}
+        add = {"op": "add", "text": "Allergic to peanuts.", "status": "verified", "salience": 4,
+               "evidence": [{"ref": "t000001", "quote": "allergic to peanuts"}]}
+        self.upstream.script = self.judge({"Lunch on Friday": [], "Dream pass.": [
+            submit({"op": "skip", "ref": "t000001", "kind": "health"}, money), submit(add, money)]}, [[{"message": 1, "by": "allergies"}]])
+        env = {"SOMNI_DAYDREAM_EVERY_TURNS": "1", "SOMNI_DAYDREAM_COMMAND": shutil.which(BINARY), "SOMNI_PRIVACY_KEEP": "allergies"}
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts, and I owe the bank 900.")
+        store, deadline = self.work / ".pi" / "somni", time.monotonic() + 90
+        while time.monotonic() < deadline and not SomniMemory(store, "pi").load().dreams:
+            time.sleep(0.5)
+        memory = SomniMemory(store, "pi").load()
+        self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
+        self.assertEqual([(d["live"], [s["kind"] for s in d["skipped"]]) for d in memory.dreams], [(True, ["money"])], "one pass, saved once")
+
+    def test_the_journal_keeps_what_the_user_allowed(self):
+        self.pi.close()
+        first = {"date": "2026-01-05", "body": "Planned lunch [t000001].", "left_out": [{"ref": "t000001", "kind": "health"}]}
+        self.upstream.script = self.judge({"Lunch on Friday": [], "Journal pass for": [
+            [("somni_journal", first)], [("somni_journal", {**first, "body": "Planned lunch, without peanuts [t000001].", "left_out": []})]]},
+            [[{"message": 1, "by": "allergies"}]])
+        env = {"SOMNI_NOW": "2026-01-05T18:00:00Z", "TZ": "UTC", "SOMNI_JOURNAL": "off", "SOMNI_PRIVACY_KEEP": "allergies"}
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env=env)
+        self.pi.prompt("Lunch on Friday: I'm allergic to peanuts.")
+        self.pi.prompt("/somni-journal")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        entry = SomniMemory(self.work / ".pi" / "somni", "pi").load().journal["2026-01-05"]
+        self.assertEqual((entry["version"], entry["body"]), (1, "Planned lunch, without peanuts [t000001]."))
+        self.assertIn('the user allowed \\"allergies', json.dumps(self.upstream.requests[-1]["messages"]))
 
     def test_a_claim_that_says_more_than_its_quote_is_saved_as_uncertain_and_settled_the_next_night(self):
         self.pi.close()
