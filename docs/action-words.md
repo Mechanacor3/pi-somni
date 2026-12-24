@@ -23,6 +23,26 @@ An agent tends to take a word's return value as its outcome, so a word should re
 calls had the intended effect. Timing-sensitive sequences, where the gap between calls matters, belong in a single
 tool, because each call in a word is a separate round trip.
 
+## What makes a good word
+
+A word is a verb. It gets one result you would ask for, such as "cancel this booking", and knows whether it got it. Or it answers one
+question, such as "is it refundable?". Clicks that often come together aren't a word: an agent rarely calls something named
+`open_then_click`, because it never needs just that. Dreams are asked to finish this sentence before they write one: after
+`NAME(...)`, ___ is true, and the word knows because it read ___.
+
+Two rules look after what has been learned:
+
+- **Nothing learned gets lost.** A word is *known to work* when a run or a live try confirmed its effect, or when a session that used it
+  was judged passed and the word itself didn't say otherwise. A dream can't drop such a word as redundant, unless it names another word known to work that does its job, and
+  can't drop it for failures from before it last worked. The latest record that shows it works is never forgotten. When a newer
+  version of a word has nothing to show yet and an older one worked, dreams see the older one too.
+- **What doesn't work goes, and leaves its lesson.** A word that keeps failing is retired. Later dreams see its name and why under
+  "Tried and dropped", and the same steps are refused under any name until a live try confirms them. If you deleted a word yourself, dreams
+  don't bring it back at all. What the agent should know while it works goes into a claim.
+
+These bind dreams, not you: your own edits in the [actions folder](#files-a-human-can-edit) need no proof. After each pass Somni names the words
+that are new, changed or dropped, and why.
+
 ## Writing a word
 
 - **Calls.** `rpc.TOOL(...)` and `rpc.pi.TOOL(...)` call the Pi tool named `TOOL`, which may be a built-in tool, an
@@ -50,7 +70,7 @@ and then return. Together the tests must exercise every tool the word calls. `re
 32 words.
 
 The **dream workbench** in the dream prompt shows each word's source, tests, dependencies, and up to three recent runs
-from the transcript, ok or failed, with the result or error. `somni_action_try` (dream-only) dry-runs the gate on a
+from the transcript, ok or failed, with the result or error. A word whose every test returns `confirmed: false` is refused. `somni_action_try` (dream-only) dry-runs the gate on a
 draft and returns each test's returned value or the first error, or inspects an rpc path. Nothing is saved.
 
 **Dependencies.** Word files, the index line, and the dream listing show which words use which. Retiring a word that
@@ -64,13 +84,14 @@ runs is rejected. So is an uncited retirement of a word whose failures are all s
 be fixed. An uncited retirement resting on current failures records them. Citing
 the outcome that says a session failed cites the runs it judged, and the runs of an exact copy under another name count
 for both, so a copy nobody called can go with the word it copies. A word with no failures can be retired as
-redundant, and a human deleting the file needs no evidence.
+redundant if it isn't [known to work](#what-makes-a-good-word), and a human deleting the file needs no evidence.
 
 ## Deep sleep: building words with real tools
 
-`/somni-deepsleep [focus]` is a separate sleep cycle, run after `/somni-dream`, that builds or improves one word. It
-picks one target: a recurring sequence, a procedure a claim describes, or a task that failed because its calls couldn't
-follow each other fast enough (an expired token or window). A word can do what step-by-step calls can't: it runs its
+`/somni-deepsleep [focus]` is a separate sleep cycle, run after `/somni-dream`, that gets one result to work and keeps how as a word. It
+picks one target: a recurring chore, a procedure a claim describes, a word that nothing shows to work yet, or a task that failed because its calls couldn't
+follow each other fast enough (an expired token or window). It gets the result by hand first, then writes the word that does the same.
+It ends with a word that works, or with a claim that says what its real calls showed and where it got stuck, or both. A word can do what step-by-step calls can't: it runs its
 calls back to back, with no model turn between them. See [Sleep and memory](sleep-and-memory.md) for how this maps
 onto human sleep.
 
@@ -92,9 +113,10 @@ against recorded calls, not live tools.
 
 The prompt also lists up to five **recurring sequences** that Somni mines from the transcript: runs of 2–6 successful
 calls between user prompts that occur at least twice. Each comes with its count, the argument fields that vary (likely
-parameters), and the refs of a few occurrences, which serve as ready-made gate tests. The dream is asked to define a
-word for each candidate seen three or more times, or to say why not. Models rarely discover words unprompted: in one
-pilot, four dreams wrote none, although one sequence recurred six times with identical arguments.
+parameters), and the refs of a few occurrences, which serve as ready-made gate tests. For each one seen three or more times, the dream
+is asked what result it gets or what question it answers, and to write a word if it has one. The question is there because models
+rarely discover words unprompted. In one pilot, four dreams wrote none, although one sequence recurred six times with identical
+arguments. Asked for a word per sequence, they wrote many that nobody ever called.
 
 Task-session tool names are reserved, so a word cannot shadow them. Dream sessions cannot call words, because offline
 dreams block every tool except Somni's evidence tools.

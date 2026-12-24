@@ -344,6 +344,44 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual(len(told), 1)
         self.assertIn("the action word one_fee was used in 2 sessions that failed and none that passed", told[0])
 
+    def test_dreams_see_what_works_and_what_was_dropped_and_the_user_hears_of_it(self):
+        self.pi.close()
+        memory = SomniMemory(self.work / ".pi" / "somni", "pi").load()
+        word = lambda name, extra="": (f'def {name}(price: float):\n    """Look up a fee."""\n    fee = rpc.lookup_fee(price=price)\n'  # noqa: E731
+                                       f'    return {{"fee": fee["fee"]{extra}}}')
+        on = {"author": "dream", "reserved": ["lookup_fee"], "allow": None}
+        memory.set_phase("open")
+        ref = memory.record("tool_result", 'TOOL lookup_fee({"price": 300}) -> {"fee": 50}', tool_ok=True)
+        define = lambda op, source: memory.dream({"schema": 1, "operations": [  # noqa: E731
+            {"op": op, "source": source, "tests": [{"params": {"price": 300}, "refs": [ref]}]}]}, actions=on)
+        for name in ("good_fee", "bad_fee"):
+            memory.set_phase("closed")
+            define("define_action", word(name, ', "name": "' + name + '"'))
+            memory.set_phase("open")
+            memory.record_many([("tool_result", f'TOOL {name}({{"price": 300}}) -> {{"fee": 50}}')], tool_ok=True, context={"run_label": name},
+                               word_stamp={"source": A.source_hash(memory.load().action_words()[name]["source"]), "somni": SOMNI_VERSION})
+            memory.record_outcome("judged", by="grader", verdict="pass" if name == "good_fee" else "fail", run_label=name)
+        memory.set_phase("closed")
+        define("revise_action", word("good_fee", ', "name": "changed"'))
+        drop = [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [
+            {"op": "retire_action", "name": "bad_fee", "reason": "It returns last year's fee."}]})})]
+        self.upstream.script = plan_script({"Dream pass.": [drop], "Deep sleep.": [[]]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1", "SOMNI_CHECK_CLAIMS": "0"})
+        self.pi.prompt("/somni-dream")
+        self.pi.read(lambda r: "dropped word bad_fee (It returns last year's fee.)" in json.dumps(r, ensure_ascii=False))
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        prompt = json.dumps(self.upstream.requests[0]["messages"])
+        self.assertIn("A word is a verb.", prompt)
+        self.assertIn("An earlier one did (", prompt)
+        self.assertNotIn("Tried and dropped\\n", prompt)
+        seen = len(self.upstream.requests)
+        self.pi.prompt("/somni-deepsleep")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        prompt = json.dumps(self.upstream.requests[seen]["messages"][-1])
+        self.assertIn("### Tried and dropped", prompt)
+        self.assertIn("- bad_fee (Look up a fee.): It returns last year's fee.", prompt)
+        self.assertIn("A deep sleep ends with a word that works, or with a claim", prompt)
+
     def test_a_deep_sleep_is_told_what_it_can_use_and_a_slip_costs_no_attempt(self):
         self.pi.close()
         empty = {"proposal_json": json.dumps({"schema": 1, "operations": []})}

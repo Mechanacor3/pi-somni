@@ -21,10 +21,10 @@ class Forgetting:
 
     def _forget_protected(self, tonight=()):
         """Records that keep their full text: those an action word's tests or self-tests replay, including words
-        tonight's pass defines (``tonight``: its prepared operations)."""
+        tonight's pass defines (``tonight``: its prepared operations), and the latest that shows each word works."""
         events = [event for dream in self.dreams for event in dream.get("actions", ())]
         events += [body for op, body in tonight if op == "action"]
-        return {ref for event in events for ref in re.findall(r"t[0-9]{6}", canonical(event))}
+        return {ref for event in events for ref in re.findall(r"t[0-9]{6}", canonical(event))} | self.proof_records()
 
     def _cited_quotes(self, tonight=()):
         """{record id: quotes any claim or retraction cites}, including tonight's prepared operations, which a dream

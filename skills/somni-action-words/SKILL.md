@@ -71,8 +71,8 @@ Edit the file and save it. The next Pi session that records to this store checks
 
 Only during `/somni-dream`, when `SOMNI_ACTIONS=1`. The dream prompt lists the callable tools as signatures, plus each current word with its source, tests, dependencies and recent runs (ok or failed, with the result or error). That is the "fails here, works there" evidence to read before writing or repairing a word. Tools marked "(task sessions)" or "seen in the transcript" are absent from the dream itself, but words run in task sessions, so a word may call them.
 
-1. Find the same sequence of tool calls in two or more places in the transcript. The dream prompt's "Recurring sequences" list does this for you: each candidate has refs you can use directly as tests.
-2. Write one function that makes that sequence. Turn the values that vary between occurrences into parameters, and branch with `if` where the occurrences differ.
+1. Start from a result, not from clicks. A word is a verb: it gets one result the user would ask for ("cancel this booking") and knows whether it got it, or it answers one question ("is it refundable?"). Finish this sentence first: after NAME(...), ___ is true, and the word knows because it read ___. If you can't, make no word; if the calls taught something about how the tools behave, add a claim.
+2. Find that result in the transcript, in two or more places if you can. The dream prompt's "Recurring sequences" list is raw material for this, with refs you can use directly as tests. It isn't a list of words to write: a sequence that is only on the way to something needs no word of its own. Write one function for the whole result. Turn the values that vary between occurrences into parameters, and branch with `if` where the occurrences differ.
 3. Try it. `somni_action_try {"source": ..., "tests": [...]}` runs the gate without saving and returns what each test's call returned, or the first error. `somni_action_try {"inspect": "rpc.mcp.body"}` lists tools with signatures.
 4. Add tests. Each test gives `params` and `refs`: the transcript IDs of the successful tool calls the word must reproduce, in order, with exactly the recorded arguments. After the last ref, the word must return. An optional `result` checks what it returns. Together the tests must exercise every tool the word calls. A branch that stops early needs its own test with fewer refs.
 
@@ -83,7 +83,7 @@ Only during `/somni-dream`, when `SOMNI_ACTIONS=1`. The dream prompt lists the c
            {"params": {"booking_id": "BK-2"}, "refs": ["t000003"]}]}
 ```
 
-A good word does two things beyond replaying calls:
+A good word does more than replay calls:
 
 - **It checks preconditions it can read cheaply.** If a status or lookup tool returns structured state, branch on it before acting. For example, `if not rpc.status()["ready"]: rpc.prepare()`.
 - **It ends with the observation, if one is visual.** Only the final call's images reach the agent, so make the looking call last.
@@ -100,7 +100,7 @@ def restock(item: str, amount: int):
     return {"before": before, "after": after, "confirmed": after - before == amount}
 ```
 
-To repair a word, use `{"op":"revise_action","source":...,"tests":...}`. Omit `tests` to keep the stored ones. To remove a word, use `{"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}`, citing the failing runs it is retired for. You can also cite the outcome record that says the session failed. The runs of an exact copy under another name count for both words. Runs the workbench marks as older source, older Somni or unstamped failed on code that has changed since. They are not grounds to retire: a retirement citing only them is refused, and so is one that cites nothing while every failure is stale. A word with no failures can be retired as redundant without citing runs. A rejected operation comes back with a reason. Fix it and resubmit while attempts remain.
+To repair a word, use `{"op":"revise_action","source":...,"tests":...}`. Omit `tests` to keep the stored ones. To remove a word, use `{"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}`, citing the failing runs it is retired for. You can also cite the outcome record that says the session failed. The runs of an exact copy under another name count for both words. Runs the workbench marks as older source, older Somni or unstamped failed on code that has changed since. They are not grounds to retire: a retirement citing only them is refused, and so is one that cites nothing while every failure is stale. A word with no failures can be retired as redundant without citing runs. One that is known to work (the workbench says "Known to work") can't, unless `reason` names another word that is known to work and does its job, and failures from before it last worked don't count against it. When a word goes because it failed, `reason` is its lesson: say what it did instead of what it promised. Later dreams see it under "Tried and dropped", and the same steps are refused under any name until a live try confirms them. What the agent should know while it works belongs in a claim as well. A rejected operation comes back with a reason. Fix it and resubmit while attempts remain.
 
 Dependencies: a word that other words use cannot be retired until they are revised or retired. Revising a word's parameters is allowed, but the pass reports the words whose calls no longer match (`broken_dependents`); revise them in the same pass. A word whose call to another word uses the wrong keyword arguments is rejected.
 
@@ -109,6 +109,8 @@ Common rejections:
 - **Arguments differ from the record.** Key order does not matter, but values and types do: `300` and `"300"` differ.
 - **The record is truncated or failed.** Cite only complete, successful results.
 - **A tool is never exercised.** Add a test that reaches that call.
+- **Nothing shows an effect.** Every test returns `"confirmed": false`. Find steps that have the effect, or save what the calls showed as a claim.
+- **It was dropped before.** A word with the same steps failed, or the user deleted it.
 - **Name clash.** A word cannot share a name with an existing tool, and cannot call itself, directly or through another word.
 
 When the transcript shows a word ran without the effect it promised, revise it or retire it. Its calls are recorded under its own tool call, so you can see what it actually did.

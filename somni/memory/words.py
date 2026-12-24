@@ -40,14 +40,14 @@ OLD_SOURCE = "older source of this word"
 
 
 class Words:
-    def _prepare_action(self, operation, words, actions):
+    def _prepare_action(self, operation, words, actions, tonight=()):
         A = _action_module()
         kind = operation["op"]
         try:
             if kind == "retire_action":
                 body = A.check_retire(operation, words)
                 if actions.get("author") != "human":  # a human deleting the file needs no evidence
-                    self._check_retire_evidence(body, words[body["name"]])
+                    self._check_retire_evidence(body, words)
                 del words[body["name"]]
                 return {"op": "retire", **body}
             # The name is in the source; saying it as well, as retire_action does, is fine if it is the same one.
@@ -69,6 +69,8 @@ class Words:
                                     reserved=set(actions.get("reserved", ())), replacing=replacing,
                                     lenient=actions.get("author") == "human",
                                     catalog=A.namespace(self.action_tool_catalog(), words))
+            if actions.get("author") != "human":
+                self.check_not_dropped(word, tonight)
         except (ValueError, TypeError, KeyError, RecursionError) as exc:
             raise SomniError(str(exc)[:600]) from exc
         words[word["name"]] = word
@@ -193,6 +195,67 @@ class Words:
                 out[name] = "was taken from a session judged failed, and no session judged since has used it"
         return out
 
+    def word_proof(self):
+        """{what a word does (steps_of): the runs that show it works, oldest first}, for every version in the log: runs that
+        confirmed their effect, or that a session judged passed used, and the live try a word was built from. A run in a
+        session judged failed proves nothing, whatever it returned."""
+        A, verdicts = _action_module(), self.verdicts()
+        out, code = {}, {}
+        for dream in self.dreams:
+            for event in dream.get("actions", ()):
+                if event.get("source"):
+                    steps = code.setdefault(A.source_hash(event["source"]), A.steps_of(event["source"]))
+                    if event.get("tried") and event.get("evidence"):
+                        out.setdefault(steps, set()).add(event["evidence"][-1])
+        for record in self.transcript if code else ():
+            stamp, match = record.get("word"), A.RECORD.match(record.get("text", ""))
+            if not match or not isinstance(stamp, dict) or stamp.get("source") not in code or record.get("tool_ok") is False:
+                continue
+            verdict = verdicts.get(record["id"], {}).get("verdict")
+            _, _, value = _word_result(record["text"], match)
+            confirmed = value.get("confirmed") if isinstance(value, dict) else None
+            if verdict != "fail" and (confirmed is True or verdict == "pass" and confirmed is not False):
+                out.setdefault(code[stamp["source"]], set()).add(record["id"])
+        return {steps: sorted(refs) for steps, refs in out.items()}
+
+    def proof_records(self):
+        """The latest record that shows each current word works, and each earlier version of it: a night keeps these in full.
+        Without them a word that proved itself would look like one that never did."""
+        A = _action_module()
+        words = self.action_words()
+        if not words:
+            return set()
+        does = {A.steps_of(event["source"]) for dream in self.dreams for event in dream.get("actions", ())
+                if event.get("source") and event["name"] in words}
+        return {refs[-1] for steps, refs in self.word_proof().items() if steps in does}
+
+    def dropped_words(self, tonight=()):
+        """Words retired for failing, and those the user deleted, newest first: {name, description, reason, by_user, steps}.
+        One whose steps are a current word again is left out. ``tonight``: this pass's word changes so far."""
+        A = _action_module()
+        current, out = {}, {}
+        events = [(event, dream.get("author") == "human") for dream in self.dreams for event in dream.get("actions", ())]
+        for event, human in [*events, *((event, False) for event in tonight)]:
+            name = event["name"]
+            if event["op"] != "retire":
+                current[name] = event
+            elif (word := current.pop(name, None)) and (human or event.get("runs")):
+                steps = A.steps_of(word["source"])
+                out.pop(steps, None)
+                out[steps] = {"name": name, "description": word["description"], "reason": event["reason"], "by_user": human, "steps": steps}
+        kept = {A.steps_of(word["source"]) for word in current.values()}
+        return [word for steps, word in out.items() if steps not in kept][::-1]
+
+    def check_not_dropped(self, word, tonight=()):
+        """A dream can't bring back what was dropped for failing under a new name, unless a live try confirmed it now."""
+        steps = _action_module().steps_of(word["source"])
+        for old in self.dropped_words(tonight):
+            if old["steps"] == steps and old["by_user"]:
+                raise SomniError(f"{word['name']} does exactly what {old['name']} did, and the user deleted that one. Leave it out")
+            if old["steps"] == steps and not word.get("tried"):
+                raise SomniError(f"{word['name']} does exactly what {old['name']} did, which was dropped: {old['reason'][:200]} Find steps "
+                                 "that do have the effect, or save what is known about it as a claim")
+
     def _same_code(self, names):
         """{word: the source digests that do what the word does now}: a new description or parameter name isn't a new word,
         so what is known about the old one still holds."""
@@ -233,8 +296,10 @@ class Words:
                     runs[run["ref"]] = {**{k: v for k, v in run.items() if k != "stale"}, **({"stale": stale} if stale else {})}
         return runs
 
-    def _check_retire_evidence(self, body, word):
-        """A dream may retire a word for failing only on failures of its current source on the current Somni."""
+    def _check_retire_evidence(self, body, words):
+        """A dream may retire a word for failing only on failures of its current source on the current Somni, and one that
+        proved itself only for failures since then, or because another word that proved itself covers it."""
+        A, word = _action_module(), words[body["name"]]
         name, runs = body["name"], self._runs_of_same_steps(body["name"], word)
         failing = {ref: run for ref, run in runs.items() if not run["ok"] or run["confirmed"] is False
                    or run.get("judged", {}).get("verdict") == "fail"}
@@ -260,6 +325,18 @@ class Words:
                               "keep it, or cite a failing run of the current version")
         if not cited and current:
             body["runs"] = sorted(current)[-8:]
+        proof = self.word_proof()
+        if not (worked := proof.get(A.steps_of(word["source"]))):
+            return
+        if body.get("runs"):
+            if max(body["runs"]) < worked[-1]:
+                raise SomniError(f"{name} has worked since those failures ({worked[-1]}). Keep it; revise it if you know what made it fail")
+            return
+        proven = [other for other, w in words.items() if other != name and proof.get(A.steps_of(w["source"]))]
+        if not any(re.search(rf"\b{re.escape(other)}\b", body["reason"]) for other in proven):
+            raise SomniError(f"{name} is known to work ({worked[-1]}), so it can go only when another word that is known to work does its job. "
+                             + (f"Name that word in reason; these have worked: {', '.join(proven[:8])}" if proven else
+                                "None of the others has worked yet, so keep it"))
 
     def word_use(self, *, labels=50):
         """How often the agent used its words: word calls (ok, failed, confirmed, unconfirmed), calls a word made,
@@ -312,15 +389,26 @@ class Words:
                 "by_run_label": dict(list(by_label.items())[-labels:])}
 
     def action_workbench(self, *, runs=3, scan=4000):
-        """What a dream needs to write or repair words: each word's tests, links, and recent runs."""
+        """What a dream needs to write or repair words: each word's tests, links, and recent runs, whether it is known to work,
+        and otherwise its last version that is."""
         A = _action_module()
         words = self.action_words()
         recent, judged = self.word_runs(words, per_word=runs, scan=scan), self.word_verdicts(words)
+        proof = self.word_proof() if words else {}
+        worked = {}
+        for dream in self.dreams:
+            for event in dream.get("actions", ()):
+                if event.get("source") and (refs := proof.get(A.steps_of(event["source"]))):
+                    worked[event["name"]] = {"source": event["source"], "refs": refs[-3:]}
         out = {}
         for name, word in words.items():
             uses, used_by = A.dependencies(name, words)
             out[name] = {"tests": word["tests"], "selftests": word.get("selftests", []), "uses_words": uses,
                          "used_by": used_by, "runs": recent[name], **({"judged": judged[name]} if name in judged else {})}
+            if refs := proof.get(A.steps_of(word["source"])):
+                out[name]["proof"] = refs[-3:]
+            elif name in worked:
+                out[name]["worked_before"] = worked[name]
         return out
 
     def write_action_files(self, events=None):

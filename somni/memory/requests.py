@@ -423,6 +423,12 @@ def _action_workbench(s, args):
     return s.memory.load().action_workbench()
 
 
+@_handles("action_dropped", actions=True)
+def _action_dropped(s, args):
+    """The latest words that were dropped for failing or deleted by the user, so a dream doesn't build them again."""
+    return [{k: v for k, v in word.items() if k != "steps"} for word in s.memory.load().dropped_words()[:12]]
+
+
 @_handles("action_candidates", actions=True)
 def _action_candidates(s, args):
     memory = s.memory.load()
@@ -479,6 +485,7 @@ def _action_try(memory, args):
         word, _ = A.build(source, tests, memory._records_by_id, words, allow=options["allow"],
                           reserved=set(options["reserved"]) | set(memory.action_tool_catalog()),
                           replacing=replacing, catalog=space, report=report)
+        memory.check_not_dropped(word)
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
         return {"ok": False, "error": str(exc)[:800]}
     return {"ok": True, "would": "revise" if replacing else "define", "name": word["name"],

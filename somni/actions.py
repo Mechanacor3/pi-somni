@@ -708,7 +708,7 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     require(isinstance(tests, list) and len(tests) <= MAX_TESTS
             and (lenient or tests or info["selftests"]),
             f"give 1-{MAX_TESTS} tests, or write test_* self-tests in the source")
-    exercised, cited, kept, dropped, tried = set(), [], [], [], False
+    exercised, cited, kept, dropped, tried, says = set(), [], [], [], False, set()
     with ActionRuntime({name: {"runtime": info["runtime"]}}) as runtime:
         for number, case in enumerate(tests, 1):
             try:
@@ -721,8 +721,10 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
             kept.append(case)
             exercised |= used
             cited.extend(refs)
+            confirmed = result.get("confirmed") if isinstance(result, dict) else None
+            says.add(confirmed if isinstance(confirmed, bool) else None)
             # The word made these calls itself, for real, and read back that they had their effect.
-            if refs and isinstance(result, dict) and result.get("confirmed") is True \
+            if refs and confirmed is True \
                     and all(records.get(ref).get("via_word") == name for ref in refs):
                 tried = True
         for test in info["selftests"]:
@@ -734,6 +736,8 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
             exercised |= {parsed[ref][0] for refs in test["replays"] for ref in refs}
             cited.extend(ref for refs in test["replays"] for ref in refs)
     if not lenient:
+        require(says != {False}, f"every test of {name} returns confirmed: false, so nothing shows that it ever has its effect. Find steps "
+                "that do and cite a run where it returns true, or leave the word out and save what those calls showed as a claim")
         require(cited, "at least one test must replay recorded tool calls")
         missing = sorted(set(info["uses"]) - exercised)
         require(not missing, f"tests never exercise {', '.join(missing)}")

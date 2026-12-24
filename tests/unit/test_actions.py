@@ -671,6 +671,104 @@ def test_other_booking_is_kept():
         dream = self.dream({"op": "retire_action", "name": "cancel_if_refundable", "reason": "superseded"})
         self.assertEqual(dream["actions"][0]["op"], "retire")
 
+    # --- Learning isn't lost, and what doesn't work goes. ---
+
+    CHECKED = CANCEL.replace('{"cancelled": result["status"] == "cancelled"}', '{"confirmed": result["status"] == "cancelled"}') \
+        .replace('{"cancelled": False, "reason"', '{"reason"')
+    BARE = [{k: v for k, v in case.items() if k != "result"} for case in TESTS]
+
+    def test_a_word_known_to_work_is_not_dropped_as_redundant(self):
+        self.define(self.CHECKED, self.BARE)
+        other = self.CHECKED.replace("cancel_if_refundable", "cancel_and_say").replace('"not refundable"', '"kept"')
+        self.define(other, self.BARE)
+        worked = self.session("one", None, {"confirmed": True})[0]
+        self.assertEqual(self.m.action_workbench()["cancel_if_refundable"]["proof"], [worked])
+        retire = {"op": "retire_action", "name": "cancel_if_refundable"}
+        with self.assertRaisesRegex(SomniError, f"known to work \\({worked}\\).*None of the others has worked yet, so keep it"):
+            self.dream({**retire, "reason": "cancel_and_say covers it"})
+        # The unproven one can go, and once the other has worked too, one of them can: but not each for the other.
+        self.m.set_phase("open")
+        self.m.record_many([("tool_result", 'TOOL cancel_and_say({"booking_id": "BK-1"}) -> {"confirmed": true}')], tool_ok=True,
+                           word_stamp={"source": A.source_hash(self.m.load().action_words()["cancel_and_say"]["source"]), "somni": SOMNI_VERSION})
+        self.m.set_phase("closed")
+        with self.assertRaisesRegex(SomniError, "Name that word in reason; these have worked: cancel_and_say"):
+            self.dream({**retire, "reason": "a duplicate"})
+        with self.assertRaisesRegex(SomniError, "cancel_and_say is known to work"):
+            self.dream({**retire, "reason": "cancel_and_say covers it"},
+                       {"op": "retire_action", "name": "cancel_and_say", "reason": "cancel_if_refundable covers it"})
+        self.dream({**retire, "reason": "cancel_and_say covers it"})
+        self.assertEqual(list(self.m.load().action_words()), ["cancel_and_say"])
+        self.assertEqual(self.m.dropped_words(), [], "it didn't fail")
+
+    def test_a_word_goes_for_failures_since_it_last_worked(self):
+        self.define()
+        retire = {"op": "retire_action", "name": "cancel_if_refundable", "reason": "cancels nothing"}
+        failed = self.session("one", "fail", {"cancelled": True})
+        worked = self.session("two", "pass", {"cancelled": True})
+        with self.assertRaisesRegex(SomniError, f"has worked since those failures \\({worked[0]}\\)"):
+            self.dream({**retire, "runs": failed})
+        self.session("three", "fail", {"cancelled": True})
+        self.dream(retire)
+        self.assertEqual(self.m.load().action_words(), {})
+
+    def test_a_run_in_a_failed_session_proves_nothing(self):
+        self.define(self.CHECKED, self.BARE)
+        self.session("one", "fail", {"confirmed": True})
+        self.session("two", "pass", {"confirmed": False})
+        self.assertNotIn("proof", self.m.action_workbench()["cancel_if_refundable"])
+
+    def test_dreams_see_the_version_that_worked(self):
+        self.define()
+        self.session("one", "pass", {"cancelled": True})
+        self.dream({"op": "revise_action", "source": CANCEL.replace("report what happened", "say so")})
+        self.assertNotIn("worked_before", self.m.action_workbench()["cancel_if_refundable"], "the same code")
+        self.dream({"op": "revise_action", "source": CANCEL.replace('"not refundable"', '"kept"').replace("report what happened", "say so"), "tests": self.BARE})
+        bench = self.m.action_workbench()["cancel_if_refundable"]
+        self.assertNotIn("proof", bench)
+        self.assertIn('"not refundable"', bench["worked_before"]["source"])
+
+    def test_what_was_dropped_is_remembered_and_does_not_come_back(self):
+        self.define()
+        self.session("one", "fail", {"cancelled": True})
+        copy = CANCEL.replace("cancel_if_refundable", "look_then_cancel")
+        drop = {"op": "retire_action", "name": "cancel_if_refundable", "reason": "it asks, but nothing is cancelled."}
+        define = {"op": "define_action", "source": copy, "tests": TESTS}
+        with self.assertRaisesRegex(SomniError, "does exactly what cancel_if_refundable did, which was dropped"):
+            self.dream(drop, define)  # not in the same pass either
+        self.dream(drop)
+        self.assertEqual([(w["name"], w["reason"], w["by_user"]) for w in self.m.dropped_words()],
+                         [("cancel_if_refundable", "it asks, but nothing is cancelled.", False)])
+        with self.assertRaisesRegex(SomniError, "which was dropped: it asks, but nothing is cancelled. Find steps that do"):
+            self.dream(define)
+        # A person may bring it back, and then it is an ordinary word again.
+        (self.m.store / "actions" / "look_then_cancel.py").write_text(copy)
+        self.m.sync_action_files()
+        self.assertEqual(self.m.load().dropped_words(), [])
+        self.dream({"op": "revise_action", "source": copy.replace("report what happened", "say so"), "tests": TESTS})
+
+    def test_a_dream_does_not_bring_back_what_the_user_deleted(self):
+        self.define()
+        (self.m.store / "actions" / "cancel_if_refundable.py").unlink()
+        self.m.sync_action_files()
+        self.assertTrue(self.m.load().dropped_words()[0]["by_user"])
+        with self.assertRaisesRegex(SomniError, "the user deleted that one. Leave it out"):
+            self.define()
+
+    def test_a_word_whose_tests_all_say_it_had_no_effect_is_refused(self):
+        denied = CANCEL.replace('{"cancelled": result["status"] == "cancelled"}', '{"confirmed": result["status"] == "gone"}')
+        with self.assertRaisesRegex(SomniError, "every test of cancel_if_refundable returns confirmed: false"):
+            self.define(denied, self.BARE[:1])
+        self.define(denied, self.BARE)  # one of these stops early and claims nothing
+
+    def test_the_proof_that_a_word_works_is_not_forgotten(self):
+        self.define(self.CHECKED, self.BARE)
+        early = self.session("one", None, {"confirmed": True})[0]
+        last = self.session("two", "pass", {"confirmed": True})[0]
+        failed = self.session("three", "fail", {"confirmed": True})[0]
+        protected = self.m.load()._forget_protected()
+        self.assertIn(last, protected)
+        self.assertFalse({early, failed} & protected, "the latest will do")
+
 
 if __name__ == "__main__":
     unittest.main()

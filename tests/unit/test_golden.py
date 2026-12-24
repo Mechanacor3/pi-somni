@@ -185,6 +185,7 @@ def first_night(life):
     ask("action_catalog", live="all")
     ask("action_workbench")
     ask("action_candidates")
+    ask("action_dropped")
     ask("action_try", inspect="get_booking")
     ask("action_try", source=CANCEL, tests=TESTS, tools=["get_booking", "cancel_booking"])
     ask("action_try", source="def broken(", tests=[])

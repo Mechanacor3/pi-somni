@@ -21,6 +21,13 @@
   are told after the dream. The word's own tool description carries a caution, and the next dream is asked to decide about it. A live try says so when nothing shows that a draft worked. A word whose live try did confirm its
   effect is offered by name from the next session on. A copy of a word under a new name is refused,
   and an old copy can go for the failures of the word it copies.
+- **Words are verbs.** Dreams were asked for a word for every sequence they saw three times, and got click bundles nobody called. Now a word
+  has to [name a result or answer a question](docs/action-words.md#what-makes-a-good-word). One whose own tests all say it had no effect is refused.
+- **Learning stays, and what doesn't work goes.** A word known to work can't be dropped as redundant unless another that works covers it,
+  and the record that shows it works is no longer forgotten. A word dropped for failing leaves its reason to later dreams, and the
+  same steps don't come back under a new name. Somni now tells you which words are new, changed or dropped, and why.
+- **Deep sleep goes for a result.** It gets it by hand first, then writes the word. Proving a word you already have counts as much as a new one, and it ends
+  with a word that works, a claim, or both.
 - **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
 - **Fewer dreams lost to a slip.** Unreadable JSON no longer uses up one of a dream's three attempts (twice at most), text from a JSON
   result can be quoted as it reads, a refused word change says what would be accepted, and a deep sleep is told which tools it has.

@@ -292,7 +292,7 @@ function relatedClaims(claims: RelatedClaim[] = []) {
 	}).join("\n") + "\n\n";
 }
 type DreamResult = {
-	id: string; action_count?: number; added_count: number; merged_count: number; rejected_count: number; transcript_count: number;
+	id: string; action_count?: number; words?: { op: string; name: string; reason?: string }[]; added_count: number; merged_count: number; rejected_count: number; transcript_count: number;
 	rejected?: { index: number; reason: string }[];
 	personal_skipped?: number; personal_deferred?: string[];
 	keen_problem?: string; // Keen Mind couldn't archive the originals, so this night forgot nothing
@@ -438,11 +438,21 @@ function privacyPolicy({ skips = true, strict = false } = {}) {
 	return getBackend().request<{ guide: string; redreamable: number }>("privacy", { skips, strict });
 }
 
+/** What a pass did to the action words, by name, so the user sees what was learned and what was dropped. */
+function wordChanges(pass: { words?: { op: string; name: string; reason?: string }[] }) {
+	const named = (op: string) => (pass.words ?? []).filter((word) => word.op === op);
+	const parts = [["define", "new word"], ["revise", "changed word"], ["retire", "dropped word"]].map(([op, label]) => {
+		const list = named(op).map((word) => word.name + (word.reason ? ` (${clip(word.reason, 100)})` : ""));
+		return list.length ? `${label}${list.length > 1 ? "s" : ""} ${list.join(", ")}` : "";
+	});
+	return parts.filter(Boolean).join("; ");
+}
+
 /** The one-line notice for a committed live pass, or undefined if `pass` isn't a new one. */
 function livePassNotice(pass: any) {
 	if (!pass || !pass.live || pass.id === day.before || pass.id === day.announced) return undefined;
 	day.announced = pass.id;
-	const words = pass.action_count ? `, ${pass.action_count} action word change(s)` : "";
+	const words = pass.action_count ? `, ${wordChanges(pass)}` : "";
 	const u = pass.usage;
 	const spent = u ? `, $${u.cost.toFixed(2)}, ${Math.round(u.totalTokens / 1000)}k tok, ` +
 		`${Math.round((u.duration_ms ?? 0) / 1000)}s` : "";
@@ -675,7 +685,7 @@ function dreamStepPrompt(focus: string, recent: Recent, privacy: string) {
 }
 
 function summary(result: DreamResult) {
-	const actions = result.action_count ? ` ${result.action_count} action word change(s).` : "";
+	const actions = result.action_count ? ` Action words: ${wordChanges(result)}.` : "";
 	return `Somni dream ${result.id}: ${result.added_count} added, ${result.rejected_count} rejected, ${result.merged_count} merged.${actions}${skippedNotice(result)}`;
 }
 
@@ -1295,13 +1305,15 @@ export default function (pi: ExtensionAPI) {
 			return `- ${repeat}: ${calls}${varying}${failed}. Refs of occurrences: ${c.refs.map((r) => r.join(" ")).join(" | ")}`;
 		});
 		return "\n\nRecurring sequences Somni found in the transcript (candidates for action words; each ref group is " +
-			"a ready-made test, and a varying argument is a likely parameter):\n" + lines.join("\n") + "\nFor each candidate " +
-			"that occurs 3 or more times, either define a word for it in this pass or say in one line why not." +
+			"a ready-made test, and a varying argument is a likely parameter):\n" + lines.join("\n") + "\nThey are raw material, not a list of " +
+			"words to write. For each one that occurs 3 or more times, say in one line what result it gets the user, or what question it answers. If it has " +
+			"one, write the word for that whole result, which may take more calls than the sequence shows, or fewer. If it is only steps on the way to something, make no " +
+			"word of it; if it taught something about how the tools behave, add a claim." +
 			(candidates.some((c) => c.failed) ? " A sequence from sessions judged failed may be the reason they failed: make a word of it only if you can say which part of it worked." : "") + "\n";
 	}
 
 	type Workbench = Record<string, { tests: { params: unknown; refs: string[]; result?: unknown }[]; selftests: string[];
-		uses_words: string[]; used_by: string[]; runs: { ref: string; ok: boolean; args: unknown; result: string; confirmed: boolean | null; calls?: CallTiming[];
+		uses_words: string[]; used_by: string[]; proof?: string[]; worked_before?: { source: string; refs: string[] }; runs: { ref: string; ok: boolean; args: unknown; result: string; confirmed: boolean | null; calls?: CallTiming[];
 			judged?: { ref: string; verdict: string }; stale?: string }[]; judged?: { pass: number; fail: number; mixed: number } }>;
 
 	/** Live tool declarations for the backend, which merges them with the task-session catalog and adds signatures. */
@@ -1312,8 +1324,15 @@ export default function (pi: ExtensionAPI) {
 		}));
 	}
 
-	function actionGuide(words: ActionWord[], catalog: Record<string, CatalogEntry & { live?: boolean; signature: string }>,
-			candidates: Candidate[] = [], bench: Workbench = {}) {
+	type DroppedWord = { name: string; description: string; reason: string; by_user: boolean };
+	/** What a dream needs to know to write, repair or drop action words. */
+	async function actionGuide() {
+		const backend = getBackend();
+		const words = await backend.request<ActionWord[]>("action_list");
+		const catalog = await backend.request<Record<string, CatalogEntry & { live?: boolean; signature: string }>>("action_catalog", { live: liveTools() });
+		const candidates = await backend.request<Candidate[]>("action_candidates");
+		const bench = await backend.request<Workbench>("action_workbench");
+		const dropped = await backend.request<DroppedWord[]>("action_dropped");
 		const tools = Object.entries(catalog).filter(([name]) => !state.words.has(name)
 			&& (!ACTION_ALLOW || ACTION_ALLOW.includes(name)))
 			.map(([, entry]) => `- ${clip(entry.signature, 400)}${entry.live ? "" : " (task sessions)"}`);
@@ -1332,6 +1351,9 @@ export default function (pi: ExtensionAPI) {
 			const { pass = 0, fail = 0, mixed = 0 } = info?.judged ?? {};
 			if (info?.judged) lines.push(`Sessions that used this version and were judged from outside: ${pass} passed, ${fail} failed${mixed ? `, ${mixed} mixed` : ""}.` +
 				(fail && !pass ? " Its calls may run without doing what the word says. Find out before you keep it: what would have to be different on screen or in the data after it ran?" : ""));
+			if (info?.proof) lines.push(`Known to work: ${info.proof.join(", ")}.`);
+			if (info?.worked_before) lines.push(`Nothing shows yet that this version works. An earlier one did (${info.worked_before.refs.join(", ")}). If this one does worse, go back to it:`,
+				"```python", info.worked_before.source, "```");
 			for (const run of info?.runs ?? []) {
 				const status = !run.ok ? "FAILED" : run.confirmed === true ? "ok, confirmed" : run.confirmed === false ? "ok, UNCONFIRMED" : "ok";
 				const stale = run.stale ? ` [${run.stale}: not grounds to retire]` : "";
@@ -1346,13 +1368,23 @@ export default function (pi: ExtensionAPI) {
 		const decide = doubted.length ? "\n### Decide about these first\n\nNothing shows that these words do what they say. In this pass, repair each one " +
 			"(revise_action, with steps that have the effect), retire it, or give it a description that promises no more than its calls do. If you keep one as it is, " +
 			`say why in your reply.\n${doubted.map((word) => `- ${word.name} ${word.doubt}.`).join("\n")}\n` : "";
+		const gone = dropped.length ? "\n### Tried and dropped\n\nDon't build these again under another name. What they taught still counts: if the agent needs to know it " +
+			`and no claim says it, add one.\n${dropped.map((word) => `- ${word.name} (${clip(word.description, 160)}): ` +
+				(word.by_user ? "the user deleted it." : clip(word.reason, 300))).join("\n")}\n` : "";
 		return `
 
 ## Action words
 
-An action word is one Python function, built from a sequence of tool calls that recurs in the transcript, that the agent can then call as a single tool. Write one as a developer would: read the words and their recent runs below, try your source with somni_action_try, then submit it.
+An action word is one Python function that makes a sequence of tool calls, and that the agent can then call as a single tool. Write one as a developer would: read the words and their recent runs below, try your source with somni_action_try, then submit it.
 
 Submit {"op":"define_action","source":"<python>","tests":[...]}. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. A run counts as failing when a call failed, when it returned "confirmed": false, or when its session was judged failed; the last is a reason to look, not proof, since something else may have gone wrong there. A word with the same steps as another is refused: repair the one you have. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
+
+What deserves a word:
+- A word is a verb. It gets one result the user would ask for ("cancel this booking", "publish the page") and knows whether it got it, or it answers one question ("is it refundable?"). Before you write one, finish this sentence: after NAME(...), ___ is true, and the word knows because it read ___. If you can't, don't write it: a name like open_then_click only says which steps it makes.
+- When a chore that gets a result comes back again and again, do write its word, even if nobody asked: it saves the user those steps every time.
+- One word for the whole result beats several for its pieces. Fold pieces into it and retire them.
+- Nothing learned gets lost. A word known to work stays; it can be retired only when another word that is known to work, named in the reason, does its job. When you change one, keep what made it work.
+- What doesn't work goes. Retire a word that keeps failing, and put in the reason what it did instead of what it promised: later dreams see it. What the agent should know while it works (a control that does nothing, a limit, an order that matters) belongs in a claim too, in the same pass.
 
 Writing a word:
 - One \`def name(param: str|int|float|bool|list|dict, ...)\` whose body starts with a one-line docstring (the tool description). Allowed: assignments, if, for over lists or range, comprehensions, arithmetic, indexing, .get/.items/.keys/.values/.lower/.split and similar, and abs min max round int float str len bool sorted sum any all range divmod. date, datetime, timedelta, floor and ceil are predefined for date math (no import: write datetime.fromisoformat(s), floor(x)). No other imports, while, try, lambda, classes or I/O.
@@ -1378,7 +1410,7 @@ def test_places_one_block():
 
 Words run in task sessions, so they may call tools marked "(task sessions)" even though this dream cannot.
 
-${decide}### Callable tools
+${decide}${gone}### Callable tools
 ${tools.join("\n") || "(none)"}
 
 ### Current action words
@@ -1761,10 +1793,7 @@ ${candidateGuide(candidates)}`;
 				state.dream.through = recent.through;
 				state.dream.remaining = recent.remaining;
 			}
-			const actionsGuide = ACTIONS ? actionGuide(await getBackend().request<ActionWord[]>("action_list"),
-				await getBackend().request<any>("action_catalog", { live: liveTools() }),
-				await getBackend().request<Candidate[]>("action_candidates"),
-				await getBackend().request<Workbench>("action_workbench")) : "";
+			const actionsGuide = ACTIONS ? await actionGuide() : "";
 			const focus = args?.trim() || "what will help in future sessions with this user and their work: their preferences and corrections, " +
 				"project facts and conventions, steps and checks that worked or failed, and chores that recur. People rarely announce " +
 				"that something ended; they mention the new flat, the new shift, the cast on their leg, and what used to be true quietly " +
@@ -2006,25 +2035,24 @@ ${candidateGuide(candidates)}`;
 				record_bytes: DREAM_RECORD_BYTES });
 			if (state.dream) state.dream.from = (await getBackend().request<{ transcript_count: number }>("status")).transcript_count;
 			const failed = recent.records.filter((r) => r.source === "tool_result" && r.tool_ok === false).slice(-12);
-			const guide = actionGuide(await getBackend().request<ActionWord[]>("action_list"),
-				await getBackend().request<any>("action_catalog", { live: liveTools() }),
-				await getBackend().request<Candidate[]>("action_candidates"),
-				await getBackend().request<Workbench>("action_workbench"));
-			const tools = DEEPSLEEP_TOOLS.length ? `You may call these tools for real, directly or from a draft: ` +
+			const guide = await actionGuide();
+			const tools = DEEPSLEEP_TOOLS.length ? `Get the result by hand first, and read back that you did; then write the word that does the same and reads the same. You may call these tools for real, directly or from a draft: ` +
 				`${DEEPSLEEP_TOOLS.join(", ")}. Every call is recorded. To try a draft, call somni_action_try with ` +
 				`{"source": "...", "live": true, "params": {...}}: it runs the draft against the real tools, call after call ` +
-				`with no model turn between them, and lists the records its calls made. When a live try succeeds, submit ` +
-				`define_action (or revise_action) whose test cites those records, in order. ` :
+				`with no model turn between them, and lists the records its calls made. When a live try confirms the effect, submit ` +
+				`define_action (or revise_action, with the same source if a word you have just proved itself) whose test cites those records, in order. ` :
 				"No tools are allowed for real (SOMNI_DEEPSLEEP_TOOLS is empty), so build only from recorded calls. ";
 			const focus = args?.trim() || "a chore the user asks for again and again, or a task that failed because its " +
 				"calls could not follow each other fast enough";
-			const prompt = `Deep sleep. Build or improve ONE learned procedure, an action word: one Python ` +
-				`function that makes a sequence of tool calls in a single step. Pick the target that will save the most ` +
-				`work or do what step-by-step calls cannot: ${focus}. Use a recurring sequence below, a procedure a claim ` +
-				`describes, or a failed task below. A failure that says a token or window expired means the calls must ` +
-				`run back to back, which a word does and step-by-step calls can't. ${tools}Then call somni_dream once. If ` +
-				`nothing is worth building, save what your real calls showed as a claim (add, correct or update, citing their records), or, if ` +
-				`they showed nothing new, submit an empty operations array.\n\n${guide}` +
+			const prompt = `Deep sleep. Get ONE result to work, and keep how as an action word: one Python ` +
+				`function that makes a sequence of tool calls in a single step. Pick the result that will save the most ` +
+				`work or that step-by-step calls cannot get: ${focus}. A word below that nothing shows to work yet counts too: proving it, ` +
+				`or finding out why it fails, is worth as much as a new one. Look at the recurring sequences, the procedures claims ` +
+				`describe, and the failed tasks below. A failure that says a token or window expired means the calls must ` +
+				`run back to back, which a word does and step-by-step calls can't. ${tools}Then call somni_dream once. A deep sleep ends ` +
+				`with a word that works, or with a claim that says what your real calls showed (add, correct or update, citing their records): what works, what only looks ` +
+				`right, and where you got stuck, so the next one starts there. Both is better. Don't save a word that didn't get its result. If nothing is worth building and ` +
+				`your calls showed nothing new, submit an empty operations array.\n\n${guide}` +
 				(failed.length ? `\n\nRecent failed calls:\n${failed.map((r) => describeRecord(r, 400)).join("\n")}` : "");
 			return asText(prompt);
 		}, "deepsleep"),

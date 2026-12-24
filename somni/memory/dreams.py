@@ -51,7 +51,9 @@ def _dream_summary(dream):
     # Legacy passes didn't record which note events belonged to them.
     default = 0 if dream["operation_count"] == dream.get("page_operations", 0) else None
     return {"id": f"d{dream['seq']:06d}", "added_count": dream.get("added_count", default),
-            **({"action_count": len(dream["actions"])} if dream.get("actions") else {}),
+            **({"action_count": len(dream["actions"]), "words": [
+                {"op": e["op"], "name": e["name"], **({"reason": e["reason"][:160]} if e.get("reason") else {})}
+                for e in dream["actions"]]} if dream.get("actions") else {}),
             **({"broken_dependents": broken} if (broken := {k: v for e in dream.get("actions", ())
                                                            for k, v in e.get("broken_dependents", {}).items()}) else {}),
             **({"rejected": dream["rejected"]} if dream.get("rejected") else {}),
@@ -218,7 +220,8 @@ class Dreams:
                             raise SomniError("action words are disabled (SOMNI_ACTIONS=1 enables them)")
                         if words is None:
                             words = self.action_words()
-                        prepared.append(("action", self._prepare_action(operation, words, actions)))
+                        prepared.append(("action", self._prepare_action(
+                            operation, words, actions, [body for op, body in prepared if op == "action"])))
                         continue
                     if self._image_downgrades is not None:
                         operation = self._lenient_image_evidence(operation, viewed_images, index)

@@ -1428,6 +1428,10 @@ null
 []
 ],
 [
+"action_dropped",
+[]
+],
+[
 "action_try",
 {
 "fault": null,
@@ -1713,7 +1717,13 @@ null
 "calls": 1,
 "cost": 0.012346,
 "input": 10
+},
+"words": [
+{
+"name": "cancel_if_refundable",
+"op": "define"
 }
+]
 }
 ],
 [
@@ -1910,7 +1920,13 @@ null
 "calls": 1,
 "cost": 0.012346,
 "input": 10
+},
+"words": [
+{
+"name": "cancel_if_refundable",
+"op": "define"
 }
+]
 },
 "limits": {
 "max_claims": 4096,
@@ -3191,7 +3207,14 @@ true
 "seq": 6,
 "shown": [],
 "transcript_count": 15,
-"transcript_head": "HASH-41"
+"transcript_head": "HASH-41",
+"words": [
+{
+"name": "cancel_if_refundable",
+"op": "retire",
+"reason": "it missed a refund"
+}
+]
 }
 ],
 [
@@ -3409,7 +3432,14 @@ true
 "operation_count": 6,
 "rejected_count": 0,
 "transcript_count": 15,
-"transcript_head": "HASH-41"
+"transcript_head": "HASH-41",
+"words": [
+{
+"name": "cancel_if_refundable",
+"op": "retire",
+"reason": "it missed a refund"
+}
+]
 },
 "limits": {
 "max_claims": 4096,
@@ -3712,7 +3742,14 @@ true
 "operation_count": 6,
 "rejected_count": 0,
 "transcript_count": 15,
-"transcript_head": "HASH-41"
+"transcript_head": "HASH-41",
+"words": [
+{
+"name": "cancel_if_refundable",
+"op": "retire",
+"reason": "it missed a refund"
+}
+]
 },
 "limits": {
 "max_claims": 4096,

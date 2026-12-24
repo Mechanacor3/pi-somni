@@ -38,7 +38,7 @@ start of its output; `somni_search "t000123"` returns the whole record. A daydre
 (6) evidence reads, and it is stopped after `daydreams.timeout_seconds` (300).
 
 **What you see.** When the pass commits, Pi shows a one-line notice, and the next turn's injected index starts with it,
-for example `Somni daydream d000012: +2 claim(s), 0 merged, 1 action word change(s), 0 rejected (records up to 481,
+for example `Somni daydream d000012: +2 claim(s), 0 merged, new word check_queue, 0 rejected (records up to 481,
 $0.21, 48k tok, 52s).` The session registers any new or revised words at that turn. A daydream whose Pi fails to
 authenticate gets a `Somni daydream skipped: auth` notice instead of the generic failure.
 
