@@ -52,3 +52,7 @@ right, and a claim about the result should cite the outcome (an exact quote from
 shows the agent's report it judges. When the agent said it was done and the outcome says it failed, that pair is the
 most useful thing to learn from: write what the agent should have checked before reporting success, citing both
 records.
+When outcomes keep naming the same thing that is still wrong and no record shows anyone trying to change it, don't stop
+at "it may not be the cause". Add it as the next step, an uncertain claim that starts with "Untried:", says what to do and
+cites those outcomes. Trying is how the next session finds out. Once someone has tried, correct or update the claim with
+what happened.
