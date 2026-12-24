@@ -371,7 +371,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.read(lambda r: "dropped word bad_fee (It returns last year's fee.)" in json.dumps(r, ensure_ascii=False))
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         prompt = json.dumps(self.upstream.requests[0]["messages"])
-        self.assertIn("A word is a verb.", prompt)
+        self.assertIn("A word is a verb with a result.", prompt)
         self.assertIn("An earlier one did (", prompt)
         self.assertNotIn("Tried and dropped\\n", prompt)
         seen = len(self.upstream.requests)
@@ -588,7 +588,7 @@ class SomniPiEndToEnd(unittest.TestCase):
                             if text_of(m.get("content")).startswith("Dream pass."))
         self.assertIn("- rpc.lookup_fee(cabin: str, price: float): Return the cancellation fee for a fare. (task sessions)", dream_prompt)
         self.assertIn('- 2x: rpc.lookup_fee({"cabin":"economy","price":100}) -> rpc.lookup_fee({"cabin":"business","price":100}); '
-                      "arguments that vary: 1.price, 2.price. Refs of occurrences: ", dream_prompt)
+                      "arguments that vary: 1.price, 2.price; 2x this was everything a request took, such as ", dream_prompt)
         tries = [e for e in self.pi.tool_ends() if e["toolName"] == "somni_action_try"]
         self.assertEqual(tries[0]["result"]["details"]["results"][0]["returned"], [50, 24])
         self.assertIn("rpc.lookup_fee(cabin: str, price: float)", text_of(tries[1]["result"]["content"]))
