@@ -36,6 +36,9 @@ def _word_result(text, match):
     return args, body, value
 
 
+OLD_SOURCE = "older source of this word"
+
+
 class Words:
     def _prepare_action(self, operation, words, actions):
         A = _action_module()
@@ -128,7 +131,7 @@ class Words:
         A run of an older version of the word, or on an older Somni, is marked `stale` with the reason.
         """
         A = _action_module()
-        words = self.action_words()
+        words, verdicts = self.action_words(), self.verdicts()
         recent = {name: [] for name in names}
         for record in reversed(self.transcript[-scan:]):
             match = record.get("source") == "tool_result" and A.RECORD.match(record.get("text", ""))
@@ -141,8 +144,23 @@ class Words:
             recent[match[1]].append({"ref": record["id"], "ok": record.get("tool_ok") is not False, "args": args,
                                      "result": body[:300], "confirmed": confirmed if isinstance(confirmed, bool) else None,
                                      **({"calls": record["calls"]} if record.get("calls") else {}),
+                                     **({"judged": verdicts[record["id"]]} if record["id"] in verdicts else {}),
                                      **({"stale": stale} if stale else {})})
         return recent
+
+    def word_verdicts(self, names):
+        """{word: {"pass": n, "fail": n, "mixed": n}}: how outcomes judged the runs (sessions) that used each word's current
+        source. A failed session doesn't prove that every word in it is bad; a word that only ever ran in failed ones
+        deserves a look, however smoothly its calls went."""
+        A = _action_module()
+        words, verdicts, seen = self.action_words(), self.verdicts(), {name: {} for name in names}
+        for record in self.transcript:
+            if record["id"] in verdicts and (match := A.RECORD.match(record.get("text", ""))) and match[1] in seen \
+                    and isinstance(record.get("word"), dict) and self._run_staleness(record, words.get(match[1])) != OLD_SOURCE:
+                judged = verdicts[record["id"]]
+                seen[match[1]][judged["ref"]] = judged["verdict"]
+        return {name: {verdict: list(by.values()).count(verdict) for verdict in ("pass", "fail", "mixed")}
+                for name, by in seen.items() if by}
 
     @staticmethod
     def _run_staleness(record, word):
@@ -151,7 +169,7 @@ class Words:
         if not isinstance(stamp, dict):
             return "unstamped run (recorded before runs carried versions)"
         if word is not None and stamp.get("source") != _action_module().source_hash(word["source"]):
-            return "older source of this word"
+            return OLD_SOURCE
         if stamp.get("somni") != SOMNI_VERSION:
             return f"older Somni ({stamp.get('somni')})"
         return None
@@ -159,7 +177,8 @@ class Words:
     def _check_retire_evidence(self, body, word):
         """A dream may retire a word for failing only on failures of its current source on the current Somni."""
         runs = {run["ref"]: run for run in self.word_runs([body["name"]], per_word=64, scan=len(self.transcript))[body["name"]]}
-        failing = {ref: run for ref, run in runs.items() if not run["ok"] or run["confirmed"] is False}
+        failing = {ref: run for ref, run in runs.items() if not run["ok"] or run["confirmed"] is False
+                   or run.get("judged", {}).get("verdict") == "fail"}
         current = {ref for ref, run in failing.items() if "stale" not in run}
         cited = body.get("runs", [])
         for ref in cited:
@@ -167,7 +186,7 @@ class Words:
                 raise SomniError(f"{ref} is not a recorded run of {body['name']}")
         if cited:
             if not current & set(cited):
-                why = "; ".join(f"{ref}: {runs[ref].get('stale') or 'it succeeded'}" for ref in cited)
+                why = "; ".join(f"{ref}: {runs[ref].get('stale') or 'nothing says it failed'}" for ref in cited)
                 raise SomniError(f"retire_action for {body['name']} cites no failing run of its current source on the current "
                                   f"Somni ({why}). Those failures may be fixed already: revise the word, or keep it")
         elif failing and not current:
@@ -231,12 +250,12 @@ class Words:
         """What a dream needs to write or repair words: each word's tests, links, and recent runs."""
         A = _action_module()
         words = self.action_words()
-        recent = self.word_runs(words, per_word=runs, scan=scan)
+        recent, judged = self.word_runs(words, per_word=runs, scan=scan), self.word_verdicts(words)
         out = {}
         for name, word in words.items():
             uses, used_by = A.dependencies(name, words)
             out[name] = {"tests": word["tests"], "selftests": word.get("selftests", []), "uses_words": uses,
-                         "used_by": used_by, "runs": recent[name]}
+                         "used_by": used_by, "runs": recent[name], **({"judged": judged[name]} if name in judged else {})}
         return out
 
     def write_action_files(self, events=None):
@@ -317,16 +336,20 @@ class Words:
                       _bm25([_terms(f"{w['name']} {w['name']} {w['description']}") for w in words], words, query)}
             words.sort(key=lambda w: scores.get(id(w), 0), reverse=True)
         lines = []
-        runs = self.word_runs([w["name"] for w in words], per_word=10)
+        names = [w["name"] for w in words]
+        runs, judged = self.word_runs(names, per_word=10), self.word_verdicts(names)
         # Agents tend to use words only when told to, so the section opens with an instruction, and names the
-        # words whose recent runs all succeeded (confirmed effects first).
+        # words whose recent runs all succeeded (confirmed effects first). A call without an error isn't success: a word
+        # that mostly says it had no effect, or that was only used in sessions judged failed, is never recommended.
         reliable = []
         for word in words:
-            done = runs[word["name"]]
-            if len(done) >= 2 and all(run["ok"] for run in done):
-                confirmed = sum(run["confirmed"] is True for run in done)
+            done = [run for run in runs[word["name"]] if run.get("stale") != OLD_SOURCE]
+            confirmed, denied = (sum(run["confirmed"] is said for run in done) for said in (True, False))
+            verdicts = judged.get(word["name"], {})
+            if len(done) >= 2 and all(run["ok"] for run in done) and (confirmed > denied or not denied) \
+                    and not (verdicts.get("fail") and not verdicts["pass"]):
                 reliable.append((confirmed, len(done), word["name"],
-                                 f"{confirmed}/{len(done)} confirmed" if confirmed else f"{len(done)}/{len(done)} ok"))
+                                 f"{confirmed}/{len(done)} confirmed" if confirmed else f"{len(done)}/{len(done)} without an error, effect not checked"))
         reliable.sort(reverse=True)
         best = "; most reliable: " + ", ".join(f"{name} ({score})" for _, _, name, score in reliable[:3]) if reliable else ""
         intro = (f"You have {len(words)} learned action word{'s' if len(words) != 1 else ''}{best}. When one fits the "
@@ -347,6 +370,10 @@ class Words:
             checked = f" ({yes} confirmed, {no} unconfirmed)" if yes or no else ""
             record = (f"last {len(done)} run{'s' if len(done) != 1 else ''}: {len(done) - failed} ok{checked}, {failed} failed"
                       + ("" if not failed else f" (latest {'ok' if done[0]['ok'] else 'failed'})")) if done else "not run yet"
+            if verdicts := judged.get(word["name"]):
+                total = sum(verdicts.values())
+                record += f"; {verdicts['pass']} of {total} judged session{'s' if total != 1 else ''} that used this version passed" + (
+                    ", so check its effect yourself" if not verdicts["pass"] and verdicts["fail"] else "")
             line = (f"- word `{word['name']}({params})`: {word['description'][:200]} "
                     f"({record}; a tool; calls {', '.join(word['uses'])}{proof}{also})\n")
             size = len(line.encode("utf-8"))

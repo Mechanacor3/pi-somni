@@ -698,6 +698,9 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
         require(not outside, f"{', '.join(outside)} not in SOMNI_ACTION_TOOLS")
     problems = _call_problems(info, others)
     require(not problems, f"{name} " + "; ".join(problems))
+    twin = next((other for other, w in others.items() if _same_steps(w["source"], source)), None)
+    require(lenient or twin is None, f"{name} does exactly what {twin} does, under another name. If {twin} works, call it; if it "
+            "doesn't, revise it")
     word = {"name": name, "description": info["description"], "params": info["params"], "source": source,
             "uses": info["uses"]}
     require(isinstance(tests, list) and len(tests) <= MAX_TESTS
@@ -741,6 +744,20 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     return word, dropped
 
 
+def _same_steps(one, other):
+    """Whether two words do the same, whatever they and their parameters are called and their docstrings say."""
+    def steps(source):
+        fn = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef))
+        places = {arg.arg: f"_{n}" for n, arg in enumerate(fn.args.args)}
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Name):
+                node.id = places.get(node.id, node.id)
+            elif isinstance(node, ast.arg):
+                node.arg = places.get(node.arg, node.arg)
+        return ast.dump(fn.args), [ast.dump(node) for node in fn.body[1:]]
+    return steps(one) == steps(other)
+
+
 def _replay(runtime, word, case, records, number, *, catalog=None, report=None):
     require(isinstance(case, dict) and {"params", "refs"} <= set(case) <= {"params", "refs", "result"},
             f"test {number} needs params, refs and optionally result")
@@ -778,7 +795,7 @@ MINE_LIMIT = 5
 MINE_REFS = 3
 
 
-def candidates(records, words=(), *, limit=MINE_LIMIT):
+def candidates(records, words=(), *, limit=MINE_LIMIT, failed=()):
     """Recurring runs of successful tool calls: the raw material for action words.
 
     A run is the tool calls between two user prompts in one run label, cut at any call
@@ -786,6 +803,7 @@ def candidates(records, words=(), *, limit=MINE_LIMIT):
     strongest shapes (tool sequences) of length 2-6 that occur at least twice without
     overlapping, each with the refs of a few occurrences (ready-made gate tests) and the
     argument fields that vary between occurrences (the word's parameters).
+    An occurrence whose record is in ``failed`` (made in a session judged failed) counts for less and is shown last.
     """
     runs, run, label = [], [], object()
     scanned = [r for r in records if r.get("source") in {"tool_result", "ordinary_observation"}][-MINE_SCAN:]
@@ -831,12 +849,13 @@ def candidates(records, words=(), *, limit=MINE_LIMIT):
         varying = sorted({f"{position + 1}.{key}" for position in range(len(shape))
                           for key in set().union(*(w[position][2] for w in windows))
                           if len({json.dumps(w[position][2].get(key), sort_keys=True) for w in windows}) > 1})
-        shown = same if len(same) >= 2 else windows
-        found.append({"tools": list(shape), "count": len(windows), "same_args": len(same),
+        bad = sum(window[0][0] in failed for window in windows)
+        shown = sorted(same if len(same) >= 2 else windows, key=lambda window: window[0][0] in failed)
+        found.append({"tools": list(shape), "count": len(windows), "same_args": len(same), **({"failed": bad} if bad else {}),
                       "args": [args for _, _, args in shown[0]], "varying": varying[:12],
                       "refs": [[ref for ref, _, _ in w] for w in shown[:MINE_REFS]]})
     # Longer and more exactly repeated sequences save more turns and make easier first words.
-    found.sort(key=lambda c: ((c["count"] + c["same_args"]) * (len(c["tools"]) - 1), len(c["tools"])), reverse=True)
+    found.sort(key=lambda c: ((c["count"] + c["same_args"] - c.get("failed", 0)) * (len(c["tools"]) - 1), len(c["tools"])), reverse=True)
     kept = []
     for cand in found:
         tools = cand["tools"]

@@ -93,6 +93,7 @@ reason for. Fewer lines are better: every line should answer something they said
 | They say | Setting | Tell them |
 |---|---|---|
 | "never remember X" | `privacy.never: X` | A rule that can slip, not a lock. It works from now on; see [below](#changing-it-later) for what is already there |
+| "make sure it remembers that..." | `privacy.keep`, if it is something private | You can write this now, before Somni has ever run. After the restart they tell Pi "remember that..." once |
 | "it's fine to know my X" (health, money) | `privacy.keep: X` | It holds everywhere: memory, the journal, every project. For one project only, see "Which file" |
 | "just keep everything, I don't care" | `privacy.filter: off` | Health, money, other people's secrets and passwords, in plain text on their computer, sent to their model provider when relevant. `/somni-privacy on` goes back |
 | "what was that exact link or number?" | `keen_mind.enabled: true` | Keeps the original words for as long as they like |
@@ -106,7 +107,8 @@ reason for. Fewer lines are better: every line should answer something they said
 | "nothing from here may be kept", or only for a fixed time | `store.record: false` and `personal.path: none` in that project | Somni remembers nothing from there. Pi keeps its own session files, which Somni doesn't touch |
 | "I live in Obsidian" | `wiki.link_style: wikilink` | |
 
-When wishes clash, the more private one wins, then the cheaper one; say what they lose. For anything else, look in
+When wishes clash, the more private one wins, then the cheaper one; say what they lose. A rule works only while it is written
+down: if they don't want the words of `privacy.never` in a file, say that without that line nothing is off limits, and let them choose. For anything else, look in
 [Settings](../../docs/settings.md). Never invent a key. If Somni can't do what they want, say so.
 
 **Which file.** `~/.config/somni/somni.conf` is their own and applies everywhere. `.pi/somni.conf` belongs to one project and

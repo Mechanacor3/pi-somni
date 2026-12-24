@@ -281,6 +281,24 @@ class Transcript:
                 "claimed_success": claimed is not None,
                 "overclaim": claimed is not None and record.get("outcome", {}).get("verdict") == "fail"}
 
+    def verdicts(self):
+        """{record ID: {"ref": outcome, "verdict"}} for the tool results made in a run that an outcome judged: those of its
+        run label since the outcome before. Without a run label, only those of the last turn, since nobody said which
+        work it was about."""
+        out, open_runs, last = {}, {}, {}
+        for record in self.transcript:
+            label = record.get("run_label")
+            if record["source"] == "outcome":
+                if verdict := record.get("outcome", {}).get("verdict"):
+                    last[label] = open_runs.pop(label, None) or last.get(label, [])  # a second opinion judges the same calls
+                    out.update(dict.fromkeys(last[label], {"ref": record["id"], "verdict": verdict}))
+            elif record["source"] == "tool_result":
+                open_runs.setdefault(label, []).append(record["id"])
+            elif label is None and record["text"].startswith("USER:"):
+                open_runs.pop(None, None)
+                last.pop(None, None)
+        return out
+
     def outcome_counts(self):
         outcomes = [r for r in self.transcript if r["source"] == "outcome"]
         if not outcomes:

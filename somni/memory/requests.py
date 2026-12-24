@@ -424,7 +424,8 @@ def _action_workbench(s, args):
 @_handles("action_candidates", actions=True)
 def _action_candidates(s, args):
     memory = s.memory.load()
-    return _action_module().candidates(memory.transcript, memory.action_words())
+    failed = {ref for ref, judged in memory.verdicts().items() if judged["verdict"] == "fail"}
+    return _action_module().candidates(memory.transcript, memory.action_words(), failed=failed)
 
 
 @_handles("action_step", actions=True)

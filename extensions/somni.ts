@@ -326,6 +326,7 @@ type DreamRun = { reads: number; submissions: number; submitting: boolean; resul
 	personalReview?: string[]; // daydream sources shown to this night pass
 	allowed?: Record<string, string>; // of those, what the user's settings let in, and by which of their words
 	rest?: string; // what else it left out, for the user
+	notes?: string[]; // what went less well than the result shows, for the user
 	held?: () => Promise<any>; // saves the last thing it submitted, if it stops after being asked to add to it
 	keepOut?: string[]; // records of a journal's day with something private in them that the user didn't allow; asked about once
 	mustAdd?: Record<string, string>; // what that comparison let in, and by which of the user's words: the next submission has to hold it
@@ -697,6 +698,18 @@ export default function (pi: ExtensionAPI) {
 			state.dream = undefined;
 		}
 		if (run.result?.action_count && lastCtx) await registerWords(lastCtx);
+		if (run.result && !DAYDREAM_CHILD && lastCtx) {
+			if (ACTIONS && (run.kind === "dream" || run.kind === "deepsleep")) for (const text of await wordDoubts()) notify(lastCtx, text);
+			for (const text of run.notes ?? []) notify(lastCtx, `Somni: ${text}`);
+		}
+	}
+
+	/** Words that ran without an error in sessions that were all judged failed, for the user: the dream has seen this and kept them. */
+	async function wordDoubts() {
+		const bench = await getBackend().request<Record<string, { judged?: { pass: number; fail: number } }>>("action_workbench").catch(() => ({}));
+		const bad = Object.entries(bench).filter(([, { judged }]) => judged && judged.fail >= 2 && !judged.pass);
+		return bad.length ? [`Somni: ${bad.map(([name, { judged }]) => `the action word ${name} was used in ${judged!.fail} sessions that failed and none that passed`).join("; ")}. ` +
+			"It may run without doing what it says. Its code is in Somni's actions folder; /somni-doctor says what you can do."] : [];
 	}
 
 	/**
@@ -715,12 +728,24 @@ export default function (pi: ExtensionAPI) {
 			content.push(...asText(`Image for [${ref}]`), image);
 		}
 		const reply = await askFresh(ask.system, content, ctx, signal);
+		if (!reply && !signal?.aborted) note(`The model didn't answer when asked to check ${ask.n} new claim(s) against their evidence${noAnswer()}. They are saved as not checked, and the next /somni-dream looks again.`);
 		if (signal?.aborted) throw new Error("the dream was stopped while its claims were being checked; nothing was committed");
 		return reply;
 	}
 
-	/** One question to the session's model, without its conversation or tools. "" if no answer could be had. */
+	/** Something the user should hear when the pass is done: it was saved, but not all of it went as it should. */
+	function note(text: string) {
+		const notes = state.dream && (state.dream.notes ??= []);
+		if (notes && !notes.includes(text)) notes.push(text);
+	}
+
+	/** Why askFresh came back without an answer, for a notice: " (429 Too many requests)" or "". */
+	let unanswered = "";
+	const noAnswer = () => unanswered ? ` (${clip(unanswered.replace(/\s+/g, " "), 160)})` : "";
+
+	/** One question to the session's model, without its conversation or tools. "" if no answer could be had: the caller says so. */
 	async function askFresh(systemPrompt: string, content: (TextContent | ImageContent)[], ctx: any, signal?: AbortSignal) {
+		unanswered = "";
 		if (!ctx?.model || typeof ctx.modelRegistry?.streamSimple !== "function") return "";
 		for (let attempt = 1; attempt <= 2 && !signal?.aborted; attempt++) {
 			try {
@@ -730,7 +755,9 @@ export default function (pi: ExtensionAPI) {
 				addUsage(reply.usage);
 				const text = (reply.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("");
 				if (reply.stopReason !== "error" && reply.stopReason !== "aborted" && text.includes("{")) return text as string;
-			} catch {
+				unanswered = reply.errorMessage || (text ? "its answer was not in the form asked for" : "it said nothing");
+			} catch (error) {
+				unanswered = (error as Error).message;
 				// Tried once more; after that the caller goes on without an answer, so the dream's own work isn't lost.
 			}
 		}
@@ -1179,6 +1206,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		const others = new Set(pi.getAllTools().map((tool) => tool.name).filter((name) => !state.words.has(name)));
+		const missing = (word: ActionWord) => word.uses.filter((use) => !use.startsWith("mcp__") && !others.has(use) && !state.words.has(use));
 		const pending = new Map(words.map((word) => [word.name, word]));
 		for (let changed = true; changed;) {
 			changed = false;
@@ -1188,8 +1216,7 @@ export default function (pi: ExtensionAPI) {
 					notify(ctx, `Somni action word ${name} is shadowed by a tool of the same name.`);
 					continue;
 				}
-				const ready = word.uses.every((use) => use.startsWith("mcp__") || others.has(use) || state.words.has(use));
-				if (!ready) continue;
+				if (missing(word).length) continue;
 				pending.delete(name);
 				changed = true;
 				if (state.words.get(name) === word.source) continue;
@@ -1208,7 +1235,13 @@ export default function (pi: ExtensionAPI) {
 				if (!pi.getActiveTools().includes(name)) pi.setActiveTools([...pi.getActiveTools(), name]);
 			}
 		}
+		for (const [name, word] of pending) {
+			const why = `Somni did not load the action word ${name}: this session has no ${missing(word).join(", ")}.`;
+			if (!toldMissing.has(why)) notify(ctx, why);
+			toldMissing.add(why);
+		}
 	}
+	const toldMissing = new Set<string>();
 
 	/**
 	 * Store the declarations of the tools this recording session can call. Dreams often run
@@ -1235,7 +1268,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	type CatalogEntry = { description: string; parameters: unknown; declared: boolean };
-	type Candidate = { tools: string[]; count: number; same_args: number; args: unknown[]; varying: string[]; refs: string[][] };
+	type Candidate = { tools: string[]; count: number; same_args: number; failed?: number; args: unknown[]; varying: string[]; refs: string[][] };
 	/** How a word calls a tool (matches actions.call_path). */
 	function callPath(tool: string) {
 		const parts = tool.split("__");
@@ -1248,16 +1281,18 @@ export default function (pi: ExtensionAPI) {
 			const calls = c.tools.map((tool, i) => `${callPath(tool)}(${clip(JSON.stringify(c.args[i] ?? {}), 100)})`).join(" -> ");
 			const repeat = c.same_args >= 2 ? `${c.count}x, ${c.same_args}x with these exact arguments` : `${c.count}x`;
 			const varying = c.varying.length ? `; arguments that vary: ${c.varying.join(", ")}` : "";
-			return `- ${repeat}: ${calls}${varying}. Refs of occurrences: ${c.refs.map((r) => r.join(" ")).join(" | ")}`;
+			const failed = c.failed ? `; ${c.failed === c.count ? "all" : `${c.failed}`} in sessions judged failed` : "";
+			return `- ${repeat}: ${calls}${varying}${failed}. Refs of occurrences: ${c.refs.map((r) => r.join(" ")).join(" | ")}`;
 		});
 		return "\n\nRecurring sequences Somni found in the transcript (candidates for action words; each ref group is " +
 			"a ready-made test, and a varying argument is a likely parameter):\n" + lines.join("\n") + "\nFor each candidate " +
-			"that occurs 3 or more times, either define a word for it in this pass or say in one line why not.\n";
+			"that occurs 3 or more times, either define a word for it in this pass or say in one line why not." +
+			(candidates.some((c) => c.failed) ? " A sequence from sessions judged failed may be the reason they failed: make a word of it only if you can say which part of it worked." : "") + "\n";
 	}
 
 	type Workbench = Record<string, { tests: { params: unknown; refs: string[]; result?: unknown }[]; selftests: string[];
 		uses_words: string[]; used_by: string[]; runs: { ref: string; ok: boolean; args: unknown; result: string; confirmed: boolean | null; calls?: CallTiming[];
-			stale?: string }[] }>;
+			judged?: { ref: string; verdict: string }; stale?: string }[]; judged?: { pass: number; fail: number; mixed: number } }>;
 
 	/** Live tool declarations for the backend, which merges them with the task-session catalog and adds signatures. */
 	function liveTools() {
@@ -1284,10 +1319,14 @@ export default function (pi: ExtensionAPI) {
 					(test.result !== undefined ? ` -> ${clip(JSON.stringify(test.result), 200)}` : ""));
 			}
 			if (info?.selftests.length) lines.push(`Self-tests in the source: ${info.selftests.join(", ")}.`);
+			const { pass = 0, fail = 0, mixed = 0 } = info?.judged ?? {};
+			if (info?.judged) lines.push(`Sessions that used this version and were judged from outside: ${pass} passed, ${fail} failed${mixed ? `, ${mixed} mixed` : ""}.` +
+				(fail && !pass ? " Its calls may run without doing what the word says. Find out before you keep it: what would have to be different on screen or in the data after it ran?" : ""));
 			for (const run of info?.runs ?? []) {
 				const status = !run.ok ? "FAILED" : run.confirmed === true ? "ok, confirmed" : run.confirmed === false ? "ok, UNCONFIRMED" : "ok";
 				const stale = run.stale ? ` [${run.stale}: not grounds to retire]` : "";
-				lines.push(`Run ${run.ref} ${status}${stale}: ${clip(JSON.stringify(run.args), 160)} -> ${clip(run.result, 240)}`);
+				const judged = run.judged ? `, session judged ${run.judged.verdict.toUpperCase()} in ${run.judged.ref}` : "";
+				lines.push(`Run ${run.ref} ${status}${judged}${stale}: ${clip(JSON.stringify(run.args), 160)} -> ${clip(run.result, 240)}`);
 				if (run.calls?.length) lines.push(`  timing: ${callTimeline(run.calls)}`);
 			}
 			if (info && !info.runs.length) lines.push("No recorded runs yet.");
@@ -1299,12 +1338,12 @@ export default function (pi: ExtensionAPI) {
 
 An action word is one Python function, built from a sequence of tool calls that recurs in the transcript, that the agent can then call as a single tool. Write one as a developer would: read the words and their recent runs below, try your source with somni_action_try, then submit it.
 
-Submit {"op":"define_action","source":"<python>","tests":[...]}. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
+Submit {"op":"define_action","source":"<python>","tests":[...]}. Repair with {"op":"revise_action","source":...,"tests"?:[...]}; remove with {"op":"retire_action","name":...,"reason":...,"runs":["t000123"]}, citing the failing runs it is retired for. Revise or retire a word when its runs show it did not have its effect. A run counts as failing when a call failed, when it returned "confirmed": false, or when its session was judged failed; the last is a reason to look, not proof, since something else may have gone wrong there. A word with the same steps as another is refused: repair the one you have. Runs marked as older source or older Somni failed on code that has changed since; they are not grounds to retire, and a retirement that cites only them is rejected. A word that other words use cannot be retired; revise or retire them first, in the same pass.
 
 Writing a word:
 - One \`def name(param: str|int|float|bool|list|dict, ...)\` whose body starts with a one-line docstring (the tool description). Allowed: assignments, if, for over lists or range, comprehensions, arithmetic, indexing, .get/.items/.keys/.values/.lower/.split and similar, and abs min max round int float str len bool sorted sum any all range divmod. date, datetime, timedelta, floor and ceil are predefined for date math (no import: write datetime.fromisoformat(s), floor(x)). No other imports, while, try, lambda, classes or I/O.
 - Call tools by the signatures listed below: rpc.mcp.SERVER.TOOL(key=value) for MCP tools, rpc.TOOL(key=value) for others (another word is called the same way). A call returns the tool's parsed JSON result. dir(rpc.mcp.SERVER) and help(rpc.mcp.SERVER.TOOL) list tools and their signatures.
-- Generalize with parameters, not constants copied from one episode. Check cheap preconditions (a status or lookup tool) first and branch on them. Return state read back after acting, not a count of your own steps: the agent takes the return value as the outcome. When the word changes something, return a top-level "confirmed": true only when a read-back proves the effect, and false when it does not; the agent's index counts confirmed and unconfirmed runs. Revise or retire a word whose runs are mostly unconfirmed. Only the final call's images (e.g. a screenshot) reach the agent, so end with the looking call.
+- Generalize with parameters, not constants copied from one episode. Check cheap preconditions (a status or lookup tool) first and branch on them. Return state read back after acting, not a count of your own steps: the agent takes the return value as the outcome. When the word changes something, return a top-level "confirmed": true only when a read-back proves the effect, and false when it does not; the agent's index counts confirmed and unconfirmed runs. "confirmed" is about the word's own effect: a word that only checks something returns its answer under another name, such as "joined". Revise or retire a word whose runs are mostly unconfirmed. Only the final call's images (e.g. a screenshot) reach the agent, so end with the looking call.
 
 Testing (the gate runs both kinds, and together they must exercise every tool the word calls):
 - tests: [{"params":{...},"refs":["t000012","t000013"],"result":<optional>}]. Given params, the word must make exactly the recorded calls in refs (same tools and arguments, in order; successful, untruncated tool_results), then return.
@@ -1527,8 +1566,10 @@ ${candidateGuide(candidates)}`;
 				}
 				run.result = out;
 				// The pass is safe now. If it skipped something the user allowed, the dreamer still has it all in view.
-				const judged = run.kind === "dream" && !run.redreamed && !DAYDREAM_CHILD
-					? await allowedNow(ctx, out.id, signal).catch(() => undefined) : undefined;
+				const compare = run.kind === "dream" && !run.redreamed && !DAYDREAM_CHILD;
+				const judged = compare ? await allowedNow(ctx, out.id, signal).catch((error: Error) => { unanswered = error.message; }) : undefined;
+				if (compare && !judged) note(`The model didn't answer when asked what your privacy settings allow of what this dream left out${noAnswer()}, so it all stays out ` +
+					"for now. /somni-redream asks again.");
 				const refs = Object.keys(judged?.allowed ?? {});
 				if (!refs.length) return { content: asText(out), details: out };
 				Object.assign(run, { adding: true, redreamed: refs, allowed: judged!.allowed, rest: judged!.rest, through: run.through ?? out.transcript_count,
@@ -1654,7 +1695,13 @@ ${candidateGuide(candidates)}`;
 			const out = await runSteps(name, (history) => getBackend().request<ActionStep>("action_draft_step",
 				{ source, params, history, max_calls: ACTION_MAX_CALLS }), toolCallId, signal, ctx,
 				(tool) => DEEPSLEEP_TOOLS.includes(tool) || state.words.has(tool), "SOMNI_DEEPSLEEP_TOOLS");
-			outcome = `The live try returned: ${(out.content[0] as TextContent | undefined)?.text ?? "null"}`;
+			const text = (out.content[0] as TextContent | undefined)?.text ?? "null";
+			const value = resultValue(out.content) as { confirmed?: unknown } | null;
+			const confirmed = value && typeof value === "object" ? value.confirmed : undefined;
+			outcome = `The live try returned: ${text}\n` + (confirmed === true ? "It says that it confirmed its effect. Make sure that is the effect its description promises."
+				: confirmed === false ? "Its calls ran, but it says that it had NO effect. Don't save it like this."
+				: "No call failed, but NOTHING HERE SHOWS THAT IT WORKED: it returned no \"confirmed\". If it is meant to change something, read the state before and after " +
+					"with your real tools, compare, and have the word return \"confirmed\" from such a reading. A word that only looks something up needs none.");
 		} catch (error) {
 			outcome = `The live try failed: ${(error as Error).message}`;
 		}
@@ -2065,7 +2112,9 @@ ${candidateGuide(candidates)}`;
 		let days: { date: string; journal: boolean; stale: boolean }[];
 		try {
 			days = await getBackend().request("journal_days", { limit: JOURNAL_CATCH_UP_DAYS });
-		} catch {
+		} catch (error) {
+			journalJob.checked = new Date().toDateString(); // said once a day, not at every turn
+			notify(ctx, `Somni could not look for days without a journal entry, so it writes none today. ${(error as Error).message}`);
 			return;
 		}
 		journalJob.checked = new Date().toDateString();
@@ -2325,7 +2374,8 @@ ${candidateGuide(candidates)}`;
 	pi.on("tool_call", (event) => {
 		const run = state.dream;
 		if (!run) return;
-		if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.includes(event.toolName) && !run.result) return; // a real try
+		if (run.kind === "deepsleep" && !run.result && (DEEPSLEEP_TOOLS.includes(event.toolName) ||
+			(state.words.has(event.toolName) && state.wordCalls.size > 0))) return; // a real try, or a word that a draft calls in one
 		if (!DREAM_TOOLS.has(event.toolName) || (run.result && !run.adding) || run.submitting) {
 			return { block: true, reason: "Offline dreams may only inspect Somni evidence and submit one pass." };
 		}

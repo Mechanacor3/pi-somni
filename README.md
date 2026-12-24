@@ -19,7 +19,7 @@ Tell Pi, in your own words:
 It asks what you use Pi for, picks the closest of [eight profiles](docs/profiles/README.md), adjusts it to you, and shows you the
 settings before it writes anything.
 
-**If you are the agent doing this:** read [`skills/somni-setup/SKILL.md`](skills/somni-setup/SKILL.md) before you install, and follow it. Ask the
+**If you are the agent doing this:** read [`skills/somni-setup/SKILL.md`](skills/somni-setup/SKILL.md) before you install, or now if it's installed already, and follow it. Ask the
 person what they need before you install; don't guess their settings.
 
 ## Install

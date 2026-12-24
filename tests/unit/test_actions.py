@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from somni import actions as A
+from somni.memory.constants import SOMNI_VERSION
 from somni.store import SomniError, SomniMemory
 
 CANCEL = '''
@@ -512,6 +513,87 @@ def test_other_booking_is_kept():
         m.set_phase("closed")
         dream = self.dream(retire)
         self.assertEqual(dream["actions"][0], {"op": "retire", "name": word, "reason": "it keeps failing", "runs": [fresh]})
+
+    def session(self, label, verdict, *calls):
+        """One session: word runs recorded as the extension does, then a verdict from outside. Returns the runs' IDs."""
+        self.m.set_phase("open")
+        word = self.m.load().action_words()["cancel_if_refundable"]
+        refs = [self.m.record_many([("tool_result", f'TOOL cancel_if_refundable({{"booking_id": "BK-1"}}) -> {json.dumps(result)}')], tool_ok=True,
+                                   context={"run_label": label}, word_stamp={"source": A.source_hash(word["source"]), "somni": SOMNI_VERSION})[0]
+                for result in calls]
+        self.m.record_outcome("graded", by="grader", verdict=verdict, run_label=label)
+        self.m.set_phase("closed")
+        return refs
+
+    def index(self):
+        return self.m.load().inject(4096, words=["cancel_if_refundable"])
+
+    def test_a_word_used_only_in_failed_sessions_is_not_recommended(self):
+        self.define()
+        self.session("one", "fail", {"cancelled": True}, {"cancelled": True})
+        self.session("two", "fail", {"cancelled": True})
+        self.assertIn("You have 1 learned action word. When", self.index())
+        self.assertIn("(last 3 runs: 3 ok, 0 failed; 0 of 2 judged sessions that used this version passed, so check its effect yourself; a tool;", self.index())
+        bench = self.m.action_workbench()["cancel_if_refundable"]
+        self.assertEqual(bench["judged"], {"pass": 0, "fail": 2, "mixed": 0})
+        self.assertEqual({run["judged"]["verdict"] for run in bench["runs"]}, {"fail"})
+        # One session that passed is enough to name it again, with what is known about it.
+        self.session("three", "pass", {"cancelled": True})
+        self.assertIn("most reliable: cancel_if_refundable (4/4 without an error, effect not checked)", self.index())
+        # A revision starts with a clean record.
+        self.dream({"op": "revise_action", "source": CANCEL.replace("not refundable", "kept")})
+        self.assertNotIn("judged", self.index())
+
+    def test_a_dream_may_retire_a_word_for_the_sessions_it_failed_in(self):
+        self.define()
+        retire = {"op": "retire_action", "name": "cancel_if_refundable", "reason": "cancels nothing"}
+        passed = self.session("one", "pass", {"cancelled": True})
+        with self.assertRaisesRegex(SomniError, "nothing says it failed"):
+            self.dream({**retire, "runs": passed})
+        failed = self.session("two", "fail", {"cancelled": True})
+        self.assertEqual(self.dream({**retire, "runs": failed})["actions"][0]["runs"], failed)
+
+    def test_a_word_that_says_it_had_no_effect_is_not_recommended(self):
+        self.define()
+        self.session("one", None, {"confirmed": False}, {"confirmed": False}, {"confirmed": True})
+        self.assertNotIn("most reliable", self.index())
+
+    def test_an_outcome_judges_only_its_own_run(self):
+        one = self.m
+        one.set_phase("open")
+        use = lambda label=None: one.record_many([("tool_result", 'TOOL get_booking({"booking_id": "BK-1"}) -> {}')], tool_ok=True,  # noqa: E731
+                                                 context={"run_label": label} if label else {})[0]
+        said = lambda: one.record("ordinary_observation", "USER: next, please")  # noqa: E731
+        said()
+        early = use()
+        said()
+        late, a, b = use(), use("a"), use("b")
+        fail, passed = one.record_outcome("no", verdict="fail"), one.record_outcome("yes", verdict="pass", run_label="a")
+        verdicts = one.load().verdicts()
+        self.assertEqual({ref: by["ref"] for ref, by in verdicts.items()}, {late: fail, a: passed}, "without a label, the last turn")
+        self.assertFalse({early, b} & set(verdicts))
+        second = one.record_outcome("on reflection, no", verdict="fail", run_label="a")
+        self.assertEqual(one.load().verdicts()[a], {"ref": second, "verdict": "fail"})
+
+    def test_the_same_word_under_another_name_is_refused(self):
+        self.define()
+        copy = CANCEL.replace("cancel_if_refundable", "inspect_then_cancel").replace("booking_id: str", "which: str").replace("booking_id=booking_id", "booking_id=which") \
+            .replace('"booking_id": booking_id', '"booking_id": which').replace("Cancel a booking only when", "Look first, then cancel when")
+        tests = [{**case, "params": {"which": case["params"]["booking_id"]}} for case in TESTS]
+        with self.assertRaisesRegex(SomniError, "inspect_then_cancel does exactly what cancel_if_refundable does"):
+            self.define(copy, tests)
+        self.define(copy.replace('"not refundable"', '"kept"'), [{**t, "result": {"cancelled": True}} if "result" in t else t for t in tests])
+
+    def test_sequences_from_failed_sessions_count_for_less(self):
+        self.m.set_phase("open")
+        for label, tools in (("bad", ("look", "jump")), ("bad", ("look", "jump")), ("good", ("look", "walk")), ("good", ("look", "walk"))):
+            for tool in tools:
+                self.m.record_many([("tool_result", f"TOOL {tool}({{}}) -> {{}}")], tool_ok=True, context={"run_label": label})
+            self.m.record_many([("ordinary_observation", "USER: again")], context={"run_label": label})
+        self.m.record_outcome("no", verdict="fail", run_label="bad")
+        memory = self.m.load()
+        found = A.candidates(memory.transcript, failed={ref for ref, by in memory.verdicts().items() if by["verdict"] == "fail"})
+        self.assertEqual([(c["tools"], c.get("failed", 0)) for c in found[:2]], [(["look", "walk"], 0), (["look", "jump"], 2)])
 
     def test_a_word_without_failures_can_be_retired_as_redundant(self):
         self.define()

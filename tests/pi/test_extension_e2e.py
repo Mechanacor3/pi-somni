@@ -18,6 +18,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 from harness import BINARY, REPO, FakeUpstream, PiSession, pi_ready, plan_script, text_of  # noqa: E402
+from somni import actions as A  # noqa: E402
+from somni.memory.constants import SOMNI_VERSION  # noqa: E402
 from somni.store import SomniMemory  # noqa: E402
 from tests.unit.test_new_features import PNG  # noqa: E402
 
@@ -299,12 +301,44 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn("You may call these tools for real, directly or from a draft: lookup_fee.", prompt)
         tried = next(e for e in self.pi.tool_ends() if e["toolName"] == "somni_action_try")
         self.assertIn("The live try returned: [50,24]", text_of(tried["result"]["content"]))
+        self.assertIn("NOTHING HERE SHOWS THAT IT WORKED", text_of(tried["result"]["content"]))
         memory = SomniMemory(store, "pi").load()
         self.assertEqual(sorted(memory.action_words()), ["quote_both"])
         self.assertTrue(memory.dreams[-1]["live"])  # committed while the session kept recording
         self.assertEqual(memory.state["phase"], "open")
         live = [r for r in memory.transcript if r.get("via_word") == "quote_both"]
         self.assertEqual([r["text"].split("(")[0] for r in live], ["TOOL lookup_fee", "TOOL lookup_fee"])
+
+    def test_deep_sleep_builds_on_a_word_and_the_user_hears_when_one_only_fails(self):
+        self.pi.close()
+        store = self.work / ".pi" / "somni"
+        fee = 'def one_fee(price: float):\n    """Look up one fee."""\n    return rpc.lookup_fee(cabin="economy", price=price)'
+        memory = SomniMemory(store, "pi").load()
+        memory.set_phase("open")
+        call = memory.record("tool_result", 'TOOL lookup_fee({"cabin":"economy","price":300}) -> {"fee":50}', tool_ok=True)
+        memory.set_phase("closed")
+        memory.dream({"schema": 1, "operations": [{"op": "define_action", "source": fee, "tests": [{"params": {"price": 300}, "refs": [call]}]}]},
+                     actions={"author": "dream", "reserved": [], "allow": None})
+        for label in ("one", "two"):
+            memory.set_phase("open")
+            memory.record_many([("tool_result", 'TOOL one_fee({"price":300}) -> {"fee":50}')], tool_ok=True, context={"run_label": label},
+                               word_stamp={"source": A.source_hash(A.normalize(fee)), "somni": SOMNI_VERSION})
+            memory.set_phase("closed")
+            memory.record_outcome("wrong fee", by="grader", verdict="fail", run_label=label)
+        draft = ('def fee_checked(price: float):\n    """Look up a fee and check it."""\n    fee = rpc.one_fee(price=price)\n'
+                 '    return {"fee": fee["fee"], "confirmed": fee["fee"] > 0}')
+        self.upstream.script = plan_script({"Deep sleep.": [[("somni_action_try", {"source": draft, "live": True, "params": {"price": 300}})],
+            [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": []})})]]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1", "SOMNI_DEEPSLEEP_TOOLS": "lookup_fee"})
+        self.pi.prompt("/somni-deepsleep")
+        self.pi.read(lambda r: r.get("method") == "notify" and "sessions that failed" in r.get("message", ""))
+        tried = text_of(next(e for e in self.pi.tool_ends() if e["toolName"] == "somni_action_try")["result"]["content"])
+        self.assertIn('The live try returned: {"fee":50,"confirmed":true}\nIt says that it confirmed its effect', tried)
+        prompt = json.dumps(self.upstream.requests[0]["messages"])
+        self.assertIn("Sessions that used this version and were judged from outside: 0 passed, 2 failed", prompt)
+        told = [e["message"] for e in self.pi.events if e.get("method") == "notify" and "sessions that failed" in e.get("message", "")]
+        self.assertEqual(len(told), 1)
+        self.assertIn("the action word one_fee was used in 2 sessions that failed and none that passed", told[0])
 
     def test_action_word_is_dreamed_registered_run_through_pi_and_human_edited(self):
         self.pi.close()

@@ -319,6 +319,27 @@ class Doctor(unittest.TestCase):
         self.assertEqual(result["errors"], 1)
         self.assertIn("did you mean actions.enabled?", self.messages(result, "error")[0])
 
+    def test_a_word_that_runs_without_doing_anything_is_reported(self):
+        from somni import actions as A
+        from somni.memory.constants import SOMNI_VERSION
+        memory = self.make_store()
+        memory.set_phase("open")
+        call = memory.record("tool_result", 'TOOL bash({"cmd": "x"}) -> {}', tool_ok=True)
+        memory.set_phase("closed")
+        source = A.normalize('def tidy(cmd: str):\n    """Tidy up."""\n    return rpc.bash(cmd=cmd)')
+        memory.dream({"schema": 1, "operations": [{"op": "define_action", "source": source, "tests": [{"params": {"cmd": "x"}, "refs": [call]}]}]},
+                     actions={"author": "dream", "reserved": [], "allow": None})
+        for label in ("one", "two", "three"):
+            memory.set_phase("open")
+            memory.record_many([("tool_result", 'TOOL tidy({"cmd": "x"}) -> {"confirmed": false}')], tool_ok=True, context={"run_label": label},
+                               word_stamp={"source": A.source_hash(source), "somni": SOMNI_VERSION})
+            memory.set_phase("closed")
+            memory.record_outcome("still a mess", by="user", verdict="fail", run_label=label)
+        warned = "\n".join(self.messages(self.run_doctor("actions:\n  enabled: true\n  tools: [bash]\n"), "warn"))
+        self.assertIn("action word tidy was used in 3 sessions that were judged failed and in none that passed", warned)
+        self.assertIn("action word tidy said 3 of its last 3 times that it had no effect", warned)
+        self.assertNotIn("tidy", "\n".join(self.messages(self.run_doctor("actions.enabled: false\n"), "warn")))
+
     def test_feature_changes_come_with_what_they_need(self):
         self.make_store()
         on = self.run_doctor("actions.enabled: true\n")

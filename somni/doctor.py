@@ -305,6 +305,18 @@ def check_features(report, values, memory, store, session):
     elif words:
         report.add("info", "features", f"the store has {len(words)} action word(s), not loaded because actions.enabled is false",
                    "set actions.enabled: true to use them")
+    if values["actions.enabled"] and words:
+        for name, by in sorted(memory.word_verdicts(words).items()):
+            if by["fail"] >= 2 and not by["pass"]:
+                report.add("warn", "features", f"action word {name} was used in {by['fail']} sessions that were judged failed and in none that "
+                           "passed. It may run without doing what it says",
+                           f"read actions/{name}.py, try it yourself, and correct or delete the file; or ask the next /somni-dream to repair it")
+        for name, runs in sorted(memory.word_runs(words, per_word=10).items()):
+            runs = [run for run in runs if run.get("stale") != "older source of this word"]
+            denied = sum(run["confirmed"] is False for run in runs)
+            if denied >= 3 and denied * 2 > len(runs):
+                report.add("warn", "features", f"action word {name} said {denied} of its last {len(runs)} times that it had no effect",
+                           f"read actions/{name}.py, or ask the next /somni-dream to repair it")
     folder = store / "actions"
     if folder.is_dir():
         for path in sorted(folder.glob("*.py")):

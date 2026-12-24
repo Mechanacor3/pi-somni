@@ -174,7 +174,7 @@
 "{\"added_count\":1,\"added_ids\":[\"n000006\"],\"at\":\"2026-01-02T10:00:00Z\",\"input_bytes\":174,\"input_tokens_estimate\":44,\"live\":true,\"merged_count\":0,\"operation_count\":1,\"personal_deferred\":[\"t000010\"],\"prev_sha256\":\"HASH-47\",\"salt\":\"HASH-48\",\"schema\":1,\"seq\":3,\"shown\":[],\"transcript_count\":14,\"transcript_head\":\"HASH-49\"}",
 "{\"added_count\":1,\"added_ids\":[\"n000007\"],\"at\":\"2026-01-02T10:00:00Z\",\"input_bytes\":116,\"input_tokens_estimate\":29,\"live\":true,\"merged_count\":0,\"operation_count\":1,\"prev_sha256\":\"HASH-50\",\"salt\":\"HASH-51\",\"schema\":1,\"seq\":4,\"shown\":[],\"transcript_count\":14,\"transcript_head\":\"HASH-49\"}",
 "{\"added_count\":1,\"added_ids\":[\"n000008\"],\"at\":\"2026-01-03T09:00:00Z\",\"backlog\":true,\"input_bytes\":146,\"input_tokens_estimate\":37,\"merged_count\":0,\"operation_count\":1,\"prev_sha256\":\"HASH-52\",\"privacy\":\"HASH-53\",\"redreamed\":[\"t000008\"],\"salt\":\"HASH-54\",\"schema\":1,\"seq\":5,\"shown\":[],\"transcript_count\":8,\"transcript_head\":\"HASH-55\"}",
-"{\"actions\":[{\"name\":\"cancel_if_refundable\",\"op\":\"retire\",\"reason\":\"it missed a refund\"}],\"added_count\":1,\"added_ids\":[\"n000009\",\"n000010\"],\"at\":\"2026-03-01T09:00:00Z\",\"forgot\":{\"9\":\"HASH-56\"},\"input_bytes\":558,\"input_tokens_estimate\":140,\"merged_count\":1,\"operation_count\":6,\"page_operations\":2,\"personal_reviewed\":[\"t000010\"],\"prev_sha256\":\"HASH-57\",\"salt\":\"HASH-58\",\"schema\":1,\"seq\":6,\"shown\":[],\"transcript_count\":15,\"transcript_head\":\"HASH-41\"}"
+"{\"actions\":[{\"name\":\"cancel_if_refundable\",\"op\":\"retire\",\"reason\":\"it missed a refund\",\"runs\":[\"t000011\"]}],\"added_count\":1,\"added_ids\":[\"n000009\",\"n000010\"],\"at\":\"2026-03-01T09:00:00Z\",\"forgot\":{\"9\":\"HASH-56\"},\"input_bytes\":558,\"input_tokens_estimate\":140,\"merged_count\":1,\"operation_count\":6,\"page_operations\":2,\"personal_reviewed\":[\"t000010\"],\"prev_sha256\":\"HASH-57\",\"salt\":\"HASH-58\",\"schema\":1,\"seq\":6,\"shown\":[],\"transcript_count\":15,\"transcript_head\":\"HASH-41\"}"
 ],
 "project/somni-v1/images/HASH-26.png": [
 "(binary)"
@@ -3136,7 +3136,10 @@ true
 {
 "name": "cancel_if_refundable",
 "op": "retire",
-"reason": "it missed a refund"
+"reason": "it missed a refund",
+"runs": [
+"t000011"
+]
 }
 ],
 "added_count": 3,
