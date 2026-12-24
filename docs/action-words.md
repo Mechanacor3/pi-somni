@@ -65,7 +65,7 @@ that are new, changed or dropped, and why.
 
 A dream submits `{"op":"define_action","source":"...","tests":[{"params":{...},"refs":["t000004","t000005"],"result":...}]}`.
 Each test must reproduce the cited successful tool calls exactly, with the same tools and arguments in the same order,
-and then return. Together the tests must exercise every tool the word calls. `revise_action` (`source`, optional
+and then return. One such occurrence is enough: a test whose calls were made another way that time is left out and listed, as long as another passes. Together the tests must exercise every tool the word calls. `revise_action` (`source`, optional
 `tests`) repairs a word against the same gate, and `retire_action` (`name`, `reason`) removes one. A store holds up to
 32 words.
 

@@ -64,6 +64,10 @@ HISTORY_BYTES = 262_144
 RESERVED_PREFIX = "somni_"
 
 
+class OtherCalls(SomniError):
+    """A test's records show other calls than the word makes: that occurrence went another way."""
+
+
 class ActionError(SomniError):
     pass
 
@@ -689,6 +693,8 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     """Validate a word against recorded history.  Returns (word, dropped_tests).
 
     `words` is the current lexicon; `replacing` names the word a revision replaces.
+    A test whose records show other calls than the word makes is dropped as well, if another one passes: one occurrence
+    that the word reproduces is enough.
     With `lenient` (a human edit), a failing test is dropped and reported instead of
     rejecting the word, and the word needs no evidence.
     """
@@ -717,14 +723,15 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
     require(isinstance(tests, list) and len(tests) <= MAX_TESTS
             and (lenient or tests or info["selftests"]),
             f"give 1-{MAX_TESTS} tests, or write test_* self-tests in the source")
-    exercised, cited, kept, dropped, tried, says = set(), [], [], [], False, set()
+    exercised, cited, kept, dropped, tried, says, went_otherwise = set(), [], [], [], False, set(), None
     with ActionRuntime({name: {"runtime": info["runtime"]}}) as runtime:
         for number, case in enumerate(tests, 1):
             try:
                 refs, used, result = _replay(runtime, word, case, records, number, catalog=catalog, report=report)
-            except ActionError as exc:
-                if not lenient:
+            except (ActionError, OtherCalls) as exc:
+                if not lenient and not isinstance(exc, OtherCalls):
                     raise
+                went_otherwise = went_otherwise or exc
                 dropped.append({"test": case, "reason": str(exc)[:300]})
                 continue
             kept.append(case)
@@ -736,6 +743,8 @@ def build(source, tests, records, words, *, allow=None, reserved=(), replacing=N
             if refs and confirmed is True \
                     and all(records.get(ref).get("via_word") == name for ref in refs):
                 tried = True
+        if went_otherwise and not lenient and not kept and not info["selftests"]:
+            raise went_otherwise
         for test in info["selftests"]:
             parsed = {ref: list(parse_record(records.get(ref), ref)) for refs in test["replays"] for ref in refs}
             seen = []
@@ -793,7 +802,8 @@ def _replay(runtime, word, case, records, number, *, catalog=None, report=None):
     for ref in refs:
         tool, args, result = parse_record(records.get(ref), ref)
         out = step(runtime, word, case["params"], history, max_calls=CALL_LIMIT, catalog=catalog)
-        require(out.get("call") == {"tool": tool, "args": args},
+        if out.get("call") != {"tool": tool, "args": args}:
+            raise OtherCalls(
                 f"test {number}: at {ref} the word {_describe(out)}, but the record shows "
                 f"{tool}({json.dumps(args)[:200]}). Make the call as it was made there, or leave this test out: one occurrence that "
                 "the word reproduces is enough")

@@ -482,7 +482,7 @@ def _action_try(memory, args):
         if tests is None:
             tests = words[name]["tests"] if replacing else []
         report = []
-        word, _ = A.build(source, tests, memory._records_by_id, words, allow=options["allow"],
+        word, dropped = A.build(source, tests, memory._records_by_id, words, allow=options["allow"],
                           reserved=set(options["reserved"]) | set(memory.action_tool_catalog()),
                           replacing=replacing, catalog=space, report=report)
         memory.check_not_dropped(word)
@@ -494,6 +494,7 @@ def _action_try(memory, args):
         return {"ok": False, "error": str(exc)[:800]}
     return {"ok": True, "would": "revise" if replacing else "define", "name": word["name"],
             "params": word["params"], "uses": word["uses"], "evidence": word["evidence"], "results": report,
+            **({"tests_left_out": [f"{' '.join(d['test']['refs'][:2])}...: {d['reason'][:200]}" for d in dropped]} if dropped else {}),
             **({"broken_dependents": word["broken_dependents"]} if word.get("broken_dependents") else {})}
 
 

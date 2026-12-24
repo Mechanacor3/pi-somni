@@ -263,6 +263,22 @@ class ActionWordTest(unittest.TestCase):
             self.define(own, [])  # its own test can't vouch for it
         self.define(source % " - 1", [case(1, "Tuesday"), case(0, "Monday")])  # right once: the agent was wrong the other time
 
+    def test_an_occurrence_that_went_another_way_does_not_refuse_the_word(self):
+        self.m.set_phase("open")
+        other = self.tool("get_booking", {"booking_id": "BK-3", "verbose": True}, {"refundable": False})
+        self.m.set_phase("closed")
+        strange = {"params": {"booking_id": "BK-3"}, "refs": [other]}
+        with self.assertRaisesRegex(SomniError, "one occurrence that the word reproduces is enough"):
+            self.define(tests=[strange])
+        with self.assertRaisesRegex(SomniError, "tests never exercise cancel_booking"):
+            self.define(tests=[strange, TESTS[1]])
+        [word] = self.define(tests=[strange, *TESTS])["actions"]
+        self.assertEqual((word["tests"], word["evidence"]), (TESTS, ["t000001", "t000002", "t000003"]))
+        self.assertEqual([d["test"] for d in word["dropped_tests"]], [strange])
+        # A test that makes the right calls and returns something else still counts.
+        with self.assertRaisesRegex(SomniError, "expected"):
+            self.dream({"op": "revise_action", "source": CANCEL, "tests": [*TESTS, {**TESTS[1], "result": {"cancelled": True}}]})
+
     def test_a_word_may_fill_a_local_dict_or_list(self):
         source = 'def look_up(ids: list):\n    """Look up bookings."""\n    out, seen = {}, []\n    for one in ids:\n        out[one] = rpc.get_booking(booking_id=one)\n' \
                  '        seen.append(f"{one}!")\n    return {"by_id": {k: v["refundable"] for k, v in out.items()}, "seen": ",".join(seen)}'
