@@ -17,7 +17,7 @@ from unittest.mock import patch
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
-from harness import BINARY, REPO, FakeUpstream, PiSession, pi_ready, plan_script, text_of  # noqa: E402
+from harness import BINARY, PACKAGE, REPO, FakeUpstream, PiSession, pi_ready, plan_script, text_of  # noqa: E402
 from somni import actions as A  # noqa: E402
 from somni.memory.constants import SOMNI_VERSION  # noqa: E402
 from somni.store import SomniMemory  # noqa: E402
@@ -917,7 +917,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.pi.prompt("/somni-setup I day-trade")
         self.pi.read(lambda r: r.get("type") == "agent_settled")
         sent = json.dumps(self.upstream.requests[-1]["messages"])
-        for part in ("They say: I day-trade", "Look before you ask", "skip the installing", str(REPO / "bin/somni") if BINARY else "bin/somni"):
+        for part in ("They say: I day-trade", "Look before you ask", "skip the installing", str((PACKAGE or REPO) / "bin/somni") if BINARY else "bin/somni"):
             self.assertIn(part, sent)
 
     @unittest.skipUnless(BINARY, "the daydream worker starts the host Pi binary")
