@@ -61,7 +61,9 @@ Revising a word's parameters reports the dependents it breaks as `broken_depende
 Somni version that ran it. The workbench marks runs of an older source, an older Somni or with no stamp as stale. A
 dream's `retire_action` may cite the failing runs it rests on (`"runs": ["t000123"]`). A retirement citing only stale
 runs is rejected. So is an uncited retirement of a word whose failures are all stale, since those failures may already
-be fixed. An uncited retirement resting on current failures records them. A word with no failures can be retired as
+be fixed. An uncited retirement resting on current failures records them. Citing
+the outcome that says a session failed cites the runs it judged, and the runs of an exact copy under another name count
+for both, so a copy nobody called can go with the word it copies. A word with no failures can be retired as
 redundant, and a human deleting the file needs no evidence.
 
 ## Deep sleep: building words with real tools

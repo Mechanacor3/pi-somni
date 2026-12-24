@@ -18,7 +18,8 @@
 - **Action words that run but do nothing are found out.** Somni called a word "most reliable" when its calls gave no error, even
   after every session that used it had been [judged failed](docs/outcomes.md). Now the index, dreams and `/somni-doctor` say
   [how those sessions ended](docs/action-words.md#a-word-that-runs-but-does-nothing), such a word is no longer recommended, and you
-  are told after the dream. A live try says so when nothing shows that a draft worked. A copy of a word under a new name is refused.
+  are told after the dream. A live try says so when nothing shows that a draft worked. A copy of a word under a new name is refused,
+  and an old copy can go for the failures of the word it copies.
 - **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
 - **A clue nobody acted on becomes the next step.** When every verdict names the same problem, the dream now writes it down as
   something to try, instead of "may not be the cause".

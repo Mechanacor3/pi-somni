@@ -52,7 +52,9 @@ class Words:
                 return {"op": "retire", **body}
             if kind == "define_action":
                 if set(operation) != {"op", "source", "tests"}:
-                    raise SomniError("define_action needs exactly source and tests")
+                    extra = sorted(set(operation) - {"op", "source", "tests"})
+                    raise SomniError("define_action needs exactly source and tests"
+                                     + (f"; leave out {', '.join(map(str, extra))}" if extra else ""))
                 source, tests, replacing = A.normalize(operation["source"]), operation["tests"], None
             else:
                 if not {"op", "source"} <= set(operation) <= {"op", "source", "tests"}:
@@ -187,23 +189,44 @@ class Words:
             return f"older Somni ({stamp.get('somni')})"
         return None
 
+    def _runs_of_same_steps(self, name, word):
+        """{ref: run} of the word and of every word, kept or retired, that does exactly the same under another name."""
+        A = _action_module()
+        runs = {run["ref"]: run for run in self.word_runs([name], per_word=64, scan=len(self.transcript))[name]}
+        copies = {(event["name"], A.source_hash(event["source"])) for dream in self.dreams for event in dream.get("actions", ())
+                  if event.get("source") and event["name"] != name and A.same_steps(event["source"], word["source"])}
+        found = self.word_runs(sorted({copy for copy, _ in copies}), per_word=64, scan=len(self.transcript)) if copies else {}
+        for copy, theirs in found.items():
+            for run in theirs:
+                record = self._records_by_id[run["ref"]]
+                if (copy, (record.get("word") or {}).get("source")) in copies:
+                    stale = self._run_staleness(record, None, ())
+                    runs[run["ref"]] = {**{k: v for k, v in run.items() if k != "stale"}, **({"stale": stale} if stale else {})}
+        return runs
+
     def _check_retire_evidence(self, body, word):
         """A dream may retire a word for failing only on failures of its current source on the current Somni."""
-        runs = {run["ref"]: run for run in self.word_runs([body["name"]], per_word=64, scan=len(self.transcript))[body["name"]]}
+        name, runs = body["name"], self._runs_of_same_steps(body["name"], word)
         failing = {ref: run for ref, run in runs.items() if not run["ok"] or run["confirmed"] is False
                    or run.get("judged", {}).get("verdict") == "fail"}
         current = {ref for ref, run in failing.items() if "stale" not in run}
-        cited = body.get("runs", [])
-        for ref in cited:
-            if ref not in runs:
-                raise SomniError(f"{ref} is not a recorded run of {body['name']}")
+        cited = set()
+        for ref in body.get("runs", []):
+            # Citing the outcome that says it failed is citing the runs that outcome judged.
+            judged = {run for run, about in runs.items() if about.get("judged", {}).get("ref") == ref}
+            if ref not in runs and not judged:
+                raise SomniError(f"{ref} is not a recorded run of {name}. " + (
+                    f"Its failing runs are {', '.join(sorted(current)[-8:])}: cite those, or leave runs out" if current else
+                    "It has no failing run of its current source: leave runs out to retire it as redundant"))
+            cited |= judged or {ref}
         if cited:
-            if not current & set(cited):
-                why = "; ".join(f"{ref}: {runs[ref].get('stale') or 'nothing says it failed'}" for ref in cited)
-                raise SomniError(f"retire_action for {body['name']} cites no failing run of its current source on the current "
+            if not current & cited:
+                why = "; ".join(f"{ref}: {runs[ref].get('stale') or 'nothing says it failed'}" for ref in sorted(cited))
+                raise SomniError(f"retire_action for {name} cites no failing run of its current source on the current "
                                   f"Somni ({why}). Those failures may be fixed already: revise the word, or keep it")
+            body["runs"] = sorted(cited)[-8:]
         elif failing and not current:
-            raise SomniError(f"{body['name']}'s failed runs ({', '.join(sorted(failing))}) are all from older code "
+            raise SomniError(f"{name}'s failed runs ({', '.join(sorted(failing))}) are all from older code "
                               f"({runs[min(failing)].get('stale')}). Those failures may be fixed already: revise the word, "
                               "keep it, or cite a failing run of the current version")
         if not cited and current:

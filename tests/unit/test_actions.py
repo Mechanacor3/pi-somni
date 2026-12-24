@@ -556,6 +556,28 @@ def test_other_booking_is_kept():
         failed = self.session("two", "fail", {"cancelled": True})
         self.assertEqual(self.dream({**retire, "runs": failed})["actions"][0]["runs"], failed)
 
+    def test_an_unused_copy_of_a_failing_word_can_be_retired_for_its_failures(self):
+        self.define()
+        failed = self.session("one", "fail", {"cancelled": True})
+        verdict = self.m.load().verdicts()[failed[0]]["ref"]
+        copy = "inspect_then_cancel"  # people may keep a copy; a dream may no longer make one
+        self.m.sync_action_files()
+        (self.m.store / "actions" / f"{copy}.py").write_text(CANCEL.replace("cancel_if_refundable", copy))
+        self.m.sync_action_files()
+        retire = {"op": "retire_action", "reason": "cancels nothing"}
+        with self.assertRaisesRegex(SomniError, f"t000001 is not a recorded run of {copy}. Its failing runs are {failed[0]}: cite those"):
+            self.dream({**retire, "name": copy, "runs": ["t000001"]})
+        # Naming the outcome that says it failed is naming the runs it judged; both words go in one pass.
+        dream = self.dream({**retire, "name": "cancel_if_refundable", "runs": [verdict]}, {**retire, "name": copy, "runs": failed})
+        self.assertEqual([(op["name"], op["runs"]) for op in dream["actions"]], [("cancel_if_refundable", failed), (copy, failed)])
+
+    def test_a_refused_word_change_says_what_would_do(self):
+        with self.assertRaisesRegex(SomniError, "exactly source and tests; leave out salience"):
+            self.dream({"op": "define_action", "source": CANCEL, "tests": TESTS, "salience": 1})
+        self.define()
+        with self.assertRaisesRegex(SomniError, "leave runs out to retire it as redundant"):
+            self.dream({"op": "retire_action", "name": "cancel_if_refundable", "reason": "unused", "runs": ["t000001"]})
+
     def test_a_word_that_says_it_had_no_effect_is_not_recommended(self):
         self.define()
         self.session("one", None, {"confirmed": False}, {"confirmed": False}, {"confirmed": True})
