@@ -79,7 +79,8 @@ and it keeps recording. `somni_action_try` with `"live": true` and `params` runs
 returns the records its calls made; the word's `define_action` test then cites them, so a word can be built from a
 procedure that never succeeded step by step. The pass commits as a live pass, while the session records on. With no
 deep-sleep tools, it builds only from recorded calls, as a dream does. A deep sleep that wants to end without having used any of
-its tools is reminded once that it has them.
+its tools is reminded once that it has them. One that used them but built nothing is shown its calls once, and asked to keep
+what they taught as a claim: which control works, how far it reaches, and which one only looks right.
 
 ## How dreams find candidates
 

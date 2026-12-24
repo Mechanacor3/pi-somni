@@ -363,6 +363,25 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertIn('"operation_count":0', said[5].replace(" ", ""))
         self.assertEqual(len(SomniMemory(self.work / ".pi" / "somni", "pi").load().dreams), 1)
 
+    def test_what_a_deep_sleep_found_out_is_kept_without_a_word(self):
+        self.pi.close()
+
+        def keep(body):  # the second submission cites the record that the question listed
+            asked = text_of(body["messages"][-1].get("content"))
+            self.assertIn("what you found out with the real tools would be lost", asked)
+            ref = re.search(r"^\[(t\d{6})\].*TOOL lookup_fee", asked, re.M)[1]
+            claim = {"op": "add", "text": "lookup_fee charges less for business than for economy.", "status": "uncertain", "salience": 3, "evidence": [{"ref": ref}]}
+            return [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": [claim]})})]
+        self.upstream.script = plan_script({"What is the fee": [[("lookup_fee", {"cabin": "economy", "price": 300})]],
+                                            "Deep sleep.": [[("lookup_fee", {"cabin": "business", "price": 300})],
+                                                            [("somni_dream", {"proposal_json": json.dumps({"schema": 1, "operations": []})})], keep]})
+        self.pi = PiSession("extensions/somni.ts", self.work, self.upstream.port, env={"SOMNI_ACTIONS": "1", "SOMNI_DEEPSLEEP_TOOLS": "lookup_fee"})
+        self.pi.prompt("What is the fee to cancel economy fare 300?")
+        self.pi.prompt("/somni-deepsleep")
+        self.pi.read(lambda r: r.get("type") == "agent_settled")
+        [claim] = SomniMemory(self.work / ".pi" / "somni", "pi").load().claims.values()
+        self.assertIn('"business"', SomniMemory(self.work / ".pi" / "somni", "pi").load()._records_by_id[claim["evidence"][0]["ref"]]["text"])
+
     def test_action_word_is_dreamed_registered_run_through_pi_and_human_edited(self):
         self.pi.close()
         env = {"SOMNI_ACTIONS": "1"}
@@ -828,6 +847,7 @@ class SomniPiEndToEnd(unittest.TestCase):
         self.assertEqual([c["text"] for c in memory.claims.values()], ["Allergic to peanuts."])
         self.assertEqual([(d["live"], [s["kind"] for s in d["skipped"]]) for d in memory.dreams], [(True, ["money"])], "one pass, saved once")
 
+    @unittest.skipUnless(BINARY, "the daydream worker starts the host Pi binary")
     def test_a_daydream_that_stops_when_asked_to_add_something_loses_nothing(self):
         self.pi.close()
         self.upstream.script = self.judge({"Lunch on Friday": [], "Dream pass.": [[("somni_dream", {"proposal_json": json.dumps({

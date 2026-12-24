@@ -24,6 +24,8 @@
 - **Drafts can build on words.** In deep sleep a draft that called another word was refused, although the guide allowed it.
 - **Fewer dreams lost to a slip.** Unreadable JSON no longer uses up one of a dream's three attempts (twice at most), text from a JSON
   result can be quoted as it reads, a refused word change says what would be accepted, and a deep sleep is told which tools it has.
+- **A deep sleep keeps what it found out.** If it built no word, everything its real calls had shown was lost, even a control that turned
+  out to work. Now it is asked once whether that belongs in a [claim](docs/action-words.md#deep-sleep-building-words-with-real-tools).
 - **Honest reports are taken at their word.** "I can't confirm that it is fixed" counted as a claim of success, because of the word
   "fixed". A failed [outcome](docs/outcomes.md) then told the next session and the dream that the agent had wrongly reported success, and dreams learned the wrong lesson from it. This
   has been so since 0.8.0. Existing memories are read the right way from now on, with nothing to do on your side.

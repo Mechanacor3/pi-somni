@@ -301,11 +301,11 @@ type DreamResult = {
 type ActionWord = { name: string; description: string; params: Record<string, string>; uses: string[]; source: string; doubt?: string };
 type CallTiming = { tool: string; ok: boolean; start_ms: number; ms: number };
 
-/** Whether a proposal is a readable pass without operations. */
-function nothingIn(proposal: string) {
+/** Whether a proposal is a readable pass that saves nothing new: no operations, or only ones that take something away. */
+function keepsNothing(proposal: string) {
 	try {
 		const operations = JSON.parse(proposal)?.operations;
-		return Array.isArray(operations) && !operations.length;
+		return Array.isArray(operations) && !operations.some((op) => /^(add|correct|update|merge|define_action|revise_action)$/.test(op?.op));
 	} catch {
 		return false;
 	}
@@ -327,7 +327,7 @@ type DreamKind = "dream" | "wiki" | "daydream" | "deepsleep" | "journal";
 type JournalDay = { date: string; today: string; records: TranscriptRecord[]; clipped_to: number | null; bytes: number;
 	claims: { id: string; text: string; state: string; status: string }[];
 	entry: { body: string; version: number } | null };
-type DreamRun = { tried?: boolean; misread?: number; reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string; errorCode?: string;
+type DreamRun = { tried?: boolean; misread?: number; from?: number; reads: number; submissions: number; submitting: boolean; result?: DreamResult; error?: string; errorCode?: string;
 	kind: DreamKind; started?: boolean; providerError?: string; exhausted?: string; resumed?: number;
 	fault?: Failure; // something other than the model's work went wrong: a tool, or Somni itself
 	live?: boolean; // other sessions are recording: the pass is bound to the head it saw, and the phase stays open
@@ -1566,12 +1566,18 @@ ${candidateGuide(candidates)}`;
 						action_allow: ACTION_ALLOW ?? null,
 					} : {}),
 				};
-				if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.length && !run.tried && !run.held && nothingIn(params.proposal_json)) {
+				if (run.kind === "deepsleep" && DEEPSLEEP_TOOLS.length && !run.held && keepsNothing(params.proposal_json)) {
+					const found = run.tried ? (await backend.request<TranscriptRecord[]>("records_since", { count: run.from ?? 0 }))
+						.filter((r) => r.source === "tool_result").slice(-30) : [];
 					run.held = () => backend.request("dream", pass);
 					run.submissions--;
-					return { content: asText("Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: " +
+					return { content: asText(run.tried ? "Nothing is saved yet, and what you found out with the real tools would be lost. It needn't be an action word: a claim " +
+						"will do. These are your calls:\n" + found.map((r) => describeRecord(r, 300)).join("\n") + "\n\nDid they show a control or call that works, what it changes " +
+						"and how far it reaches? One that looks right but changes nothing? Then call somni_dream again with an add, correct or update claim that says so for next " +
+						"time, citing those records (an exact quote for verified). If they showed nothing new, call it again with this same pass."
+						: "Nothing is saved yet. This deep sleep hasn't used any of the tools it may use for real: " +
 						`${DEEPSLEEP_TOOLS.join(", ")}. They work now. Find out with them what the target needs, then submit. If nothing is worth ` +
-						"building, call somni_dream again with the same empty pass."), details: { saved: false } as any };
+						"building, call somni_dream again with this same pass."), details: { saved: false } as any };
 				}
 				const reply = await checkClaims(pass, ctx, signal);
 				const out = await backend.request<DreamResult>("dream", { ...pass,
@@ -1998,6 +2004,7 @@ ${candidateGuide(candidates)}`;
 			}
 			const recent = await getBackend().request<Recent>("recent", { include_images: false, record_limit: DREAM_RECORDS,
 				record_bytes: DREAM_RECORD_BYTES });
+			if (state.dream) state.dream.from = (await getBackend().request<{ transcript_count: number }>("status")).transcript_count;
 			const failed = recent.records.filter((r) => r.source === "tool_result" && r.tool_ok === false).slice(-12);
 			const guide = actionGuide(await getBackend().request<ActionWord[]>("action_list"),
 				await getBackend().request<any>("action_catalog", { live: liveTools() }),
@@ -2016,7 +2023,8 @@ ${candidateGuide(candidates)}`;
 				`work or do what step-by-step calls cannot: ${focus}. Use a recurring sequence below, a procedure a claim ` +
 				`describes, or a failed task below. A failure that says a token or window expired means the calls must ` +
 				`run back to back, which a word does and step-by-step calls can't. ${tools}Then call somni_dream once. If ` +
-				`nothing is worth building, submit an empty operations array.\n\n${guide}` +
+				`nothing is worth building, save what your real calls showed as a claim (add, correct or update, citing their records), or, if ` +
+				`they showed nothing new, submit an empty operations array.\n\n${guide}` +
 				(failed.length ? `\n\nRecent failed calls:\n${failed.map((r) => describeRecord(r, 400)).join("\n")}` : "");
 			return asText(prompt);
 		}, "deepsleep"),
@@ -2195,7 +2203,8 @@ ${candidateGuide(candidates)}`;
 	});
 
 	pi.on("agent_settled", async () => {
-		if (state.dream) await finishDream(state.dream);
+		// A pass that is still held is saved by the command that waits for this turn, which then finishes the dream.
+		if (state.dream && (state.dream.result || !state.dream.held)) await finishDream(state.dream);
 	});
 
 	pi.on("message_end", (event: any) => {
