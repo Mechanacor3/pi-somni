@@ -52,7 +52,7 @@ Say "notes on your computer", not "store"; "the AI service you already use", not
 that down, but it can slip", not "model-guided filter".
 
 1. **What will you mostly use Pi for?** One big project, lots of small ones, or not code at all?
-2. **What should it remember that it keeps forgetting?** And is there anything it should never remember?
+2. **What should it remember that it keeps forgetting?** And is there anything, or any folder, it should stay out of?
 3. **What does a session look like?** Ten minutes or all day? Every day, or now and then?
 4. **Is every model call a cost or a wait?** A plan with limits, a bill, or a model on their own machine?
 
@@ -92,7 +92,7 @@ reason for. Fewer lines are better: every line should answer something they said
 
 | They say | Setting | Tell them |
 |---|---|---|
-| "never remember X" | `privacy.never: X` | A rule that can slip, not a lock. It works from now on; see [below](#changing-it-later) for what is already there |
+| "never remember X" | `privacy.never: X`. If X is other people's (pupils, patients, clients), ask which folder it lives in, and don't record there either | A rule that can slip, not a lock; a folder that isn't recorded is certain. It works from now on; see [below](#changing-it-later) for what is already there |
 | "make sure it remembers that..." | `privacy.keep`, if it is something private | You can write this now, before Somni has ever run. After the restart they tell Pi "remember that..." once |
 | "it's fine to know my X" (health, money) | `privacy.keep: X` | It holds everywhere: memory, the journal, every project. For one project only, see "Which file" |
 | "just keep everything, I don't care" | `privacy.filter: off` | Health, money, other people's secrets and passwords, in plain text on their computer, sent to their model provider when relevant. `/somni-privacy on` goes back |
